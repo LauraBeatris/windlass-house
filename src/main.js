@@ -7,6 +7,7 @@ import { createExterior } from './exterior.js';
 
 const $ = (s) => document.querySelector(s);
 const canvas = $('#view');
+const loading = window.loadingScene; // src/loading.js, a plain script that runs first
 
 // ------------------------------------------------------------------ optional modules
 
@@ -90,15 +91,17 @@ function shade(root) {
 }
 
 async function start() {
+  loading?.step('engine');
   const px = createRenderer(canvas);
   const { scene, camera, view } = px;
   const sky = createSky(view), exterior = createExterior();
   scene.add(sky.group, exterior.group);
+  loading?.step('world');
 
   const sound = await load('sound.js', (m) => m.createSound(), noSound);
   const [interior, kid] = await Promise.all([
-    load('interior.js', (m) => m.createInterior({ sound }), placeholderInterior),
-    load('kid.js', (m) => m.createKid(), placeholderKid),
+    load('interior.js', (m) => m.createInterior({ sound }), placeholderInterior).then((made) => { loading?.step('rooms'); return made; }),
+    load('kid.js', (m) => m.createKid(), placeholderKid).then((made) => { loading?.step('juno'); return made; }),
   ]);
   kid.onStep = (foot) => sound.step(foot, controls.position);
   shade(interior.group); shade(kid.group);
@@ -222,10 +225,12 @@ async function start() {
   const onResize = () => { px.resize(); if (!touchedZoom && !wasInside) px.setZoom(OVERVIEW); syncTools(); };
   new ResizeObserver(onResize).observe(canvas);
 
+  await px.compile?.(); // optional: render.js has no ?v=, so a browser may still hold an older one
   aim(controls.inside, 0, true);
   step(0); aim(controls.inside, 0, true);
   px.render();
   document.body.classList.add('ready');
+  loading?.ready();
   performance.mark('windlass-ready');
   window.windlass = { px, scene, exterior, interior, kid, controls, sound, force, step, THREE };
   requestAnimationFrame(frame);
@@ -233,6 +238,5 @@ async function start() {
 
 start().catch((err) => {
   console.error(err);
-  document.body.classList.add('ready');
-  $('#oops').hidden = false;
+  loading?.fail(err);
 });
