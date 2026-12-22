@@ -346,7 +346,8 @@ export function createKid() {
     group,
     set onStep(fn) { onStep = fn; },
     // speed is in units per second: above 0.15 walks, 3 and up runs.
-    update(dt, { speed = 0 } = {}) {
+    update(dt, { speed = 0, wading = false } = {}) {
+      shadow.visible = !wading;
       clock += Math.min(dt, 0.25);
       const started = held <= WALK_MIN !== speed <= WALK_MIN;   // react at once to stop and start
       held = speed;

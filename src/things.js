@@ -2,6 +2,7 @@
 // The garden ones act at once; the indoor ones are the interactables from interior.js.
 import * as THREE from 'three';
 import { L, PAL, box3, pixelTexture, toon } from './shared.js';
+import { POND, WATER } from './pond.js';
 
 const { sin, cos, PI, max, min, hypot } = Math;
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -127,23 +128,12 @@ export function createThings({ exterior, interior, controls, sound }) {
   });
 
   // ---- pond
-  const WATER = 0.03;                                      // height of its surface
-  const ringMat = new THREE.MeshBasicMaterial({ color: PAL.white, transparent: true, blending: THREE.NoBlending, opacity: 0.5 });
-  const ringGeo = new THREE.RingGeometry(0.86, 1, 20); ringGeo.rotateX(-PI / 2);
-  const rings = Array.from({ length: 6 }, () => { const m = new THREE.Mesh(ringGeo, ringMat); m.visible = false; group.add(m); return { m, t: 1 }; });
-  // The only way in to the ripples: rings spreading from a spot on the water.
-  function ripplePond(x, z) {
-    rings.filter((r) => r.t >= 1).slice(0, 3).forEach((r, i) => { r.t = -i * 0.22; r.m.position.set(x, WATER + 0.015 + i * 0.002, z); r.room = max(0.35, pond.r * 0.92 - hypot(x - pond.x, (z - pond.z) * 1.12)); });
-  }
+  // Ripples under the pointer, and the click goes on to controls.js, so Juno wades in as well.
   add({
-    id: 'pond', name: 'Pond', use: 'Ripple the pond', reach: 1.75, at: V(pond.x, 0.1, pond.z), hits: box3(pond.x - 0.95, WATER - 0.03, pond.z - 0.85, pond.x + 0.95, WATER + 0.03, pond.z + 0.85),
-    meshes: once(() => within(G.base, box3(pond.x - pond.r * 1.12, WATER - 0.01, pond.z - pond.r * 1.05, pond.x + pond.r * 1.12, WATER + 0.01, pond.z + pond.r * 1.05))),
-    act(point) {
-      if (point) ripplePond(point.x, point.z); else ripplePond(pond.x, pond.z);
-      sound.play('plip');
-    },
+    id: 'pond', name: 'Pond', use: 'Ripple the pond', reach: 1.75, walk: true, at: V(POND.x, 0.1, POND.z), hits: box3(POND.x - 0.95, WATER - 0.03, POND.z - 0.85, POND.x + 0.95, WATER + 0.03, POND.z + 0.85),
+    meshes: () => [pond.surface],
+    act(point) { pond.ripple(point?.x ?? POND.x, point?.z ?? POND.z); sound.play('plip'); },
   });
-  tickers.push((dt) => { for (const r of rings) { if (r.t >= 1) { r.m.visible = false; continue; } r.t += dt / 1.3; r.m.visible = r.t > 0 && r.t < 1; r.m.scale.setScalar(max(0.01, 0.08 + r.room * r.t)); } });
 
   // ---- strings of lanterns
   const off = exterior.glow.clone(); off.color.set('#8d7fa6'); off.opacity = 1;

@@ -72,7 +72,7 @@ export function createPointer({ px, things, sky, controls, kid, sound, canvas, t
     const { thing, point, ray } = look(e.clientX, e.clientY);
     if (!thing) { errand = null; return false; }
     use(thing, point, ray);
-    return true;
+    return !thing.walk;
   }
 
   function begin(e, empty) {

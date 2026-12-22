@@ -16,6 +16,7 @@ const EPS = 1e-4;
 const CELL = 0.15;                          // path grid
 const ROOMY = 0.06;                         // extra clearance the path prefers
 const LEVEL_UP = 2.2, LEVEL_DOWN = 1.4;     // feet heights that switch `level`
+const WET = -0.1;                           // floors below this are under water: routes go round unless asked in
 const STICK_DEAD = 14, STICK_RUN = 64;      // px
 
 const KEYS = {
@@ -135,7 +136,7 @@ function findPath(from, target, colliders, walkables) {
       const id = key(i, k, y);
       let o = seen.get(id);
       if (!o) seen.set(id, o = { i, k, x, y, z, g: Infinity, clear: !hit(x, y, z, R + ROOMY) });
-      const g = n.g + CELL * (di && dk ? Math.SQRT2 : 1) * (o.clear ? 1 : 2.5);
+      const g = n.g + CELL * (di && dk ? Math.SQRT2 : 1) * (o.clear ? 1 : 2.5) * (y < WET ? 3 : 1);
       if (g < o.g && !o.done) {
         // replace rather than mutate: the old entry is still in the heap
         const p = { ...o, g, prev: n, f: g + Math.hypot(x - target.x, z - target.z) };
@@ -157,11 +158,12 @@ function findPath(from, target, colliders, walkables) {
   // Pull the string tight wherever the straight line has room to spare.
   const straight = (a, b) => {
     const d = Math.hypot(b.x - a.x, b.z - a.z), steps = Math.ceil(d / 0.05);
+    const dry = a.y > WET && b.y > WET;
     let y = a.y;
     for (let s = 1; s <= steps; s++) {
       const x = a.x + (b.x - a.x) * s / steps, z = a.z + (b.z - a.z) * s / steps;
       y = step(x, z, y);
-      if (y === null || hit(x, y, z, R + ROOMY)) return false;
+      if (y === null || (dry && y < WET) || hit(x, y, z, R + ROOMY)) return false;
     }
     return Math.abs(y - b.y) < 0.05;
   };
@@ -179,7 +181,7 @@ function findPath(from, target, colliders, walkables) {
 }
 
 // ---------------------------------------------------------------- controls
-export function createControls({ kid, getColliders, getWalkables, getCameraYaw, dom, getRay = null, claim = null, start = L.spawn }) {
+export function createControls({ kid, getColliders, getWalkables, getCameraYaw, dom, getRay = null, claim = null, getPace = null, start = L.spawn }) {
   const position = kid.group.position;      // live: y is eased, for drawing
   position.set(start.x, start.y, start.z);
   let ground = start.y;                     // true height of the feet, used by all collision
@@ -304,19 +306,32 @@ export function createControls({ kid, getColliders, getWalkables, getCameraYaw, 
     const point = pick(getRay(e.clientX, e.clientY));
     if (point) walkTo(point);
   };
+  // Pointing at the roof, or just past the rim, means the nearest grass behind or beside it.
+  const HOUSE = new THREE.Box3(new THREE.Vector3(L.minX, 0, L.minZ), new THREE.Vector3(L.maxX, L.roofTop, L.maxZ));
+  function beside(ray) {
+    const t = -ray.origin.y / ray.direction.y, x = ray.origin.x + ray.direction.x * t, z = ray.origin.z + ray.direction.z * t;
+    let near = ray.intersectsBox(HOUSE) ? Infinity : 1.2, hit = null;
+    for (const { min, max } of getWalkables()) {
+      if (max.y !== 0) continue;
+      const nx = Math.min(Math.max(x, min.x), max.x), nz = Math.min(Math.max(z, min.z), max.z), d = Math.hypot(nx - x, nz - z);
+      if (d < near) { near = d; hit = new THREE.Vector3(nx, 0, nz); }
+    }
+    return hit;
+  }
   // First surface under the pointer that can be stood on. Colliders are left out because the walls
   // facing the camera are hidden indoors, and so is the loft until the kid is up there.
-  function pick({ origin, direction }) {
+  function pick(ray) {
+    const { origin, direction } = ray;
     let near = Infinity, hit = null;
-    for (const { min, max } of getWalkables()) {
+    for (const { min, max, surface = max.y } of getWalkables()) {
       if (level === 0 && max.y >= LEVEL_UP && max.x - min.x > 0.6) continue;
-      const t = (max.y - origin.y) / direction.y;
+      const t = (surface - origin.y) / direction.y;
       const x = origin.x + direction.x * t, z = origin.z + direction.z * t;
       if (t > 0 && t < near && x >= min.x && x <= max.x && z >= min.z && z <= max.z) {
         near = t; hit = new THREE.Vector3(x, max.y, z);
       }
     }
-    return hit;
+    return hit ?? (inside ? null : beside(ray));
   }
   const onHidden = () => { if (document.hidden) letGo(); };
 
@@ -368,7 +383,7 @@ export function createControls({ kid, getColliders, getWalkables, getCameraYaw, 
     const x0 = position.x, z0 = position.z;
     const want = wish();
     if (want) route = null;
-    const top = want ? (want.run ? RUN : WALK) : route ? (route.run || shift ? RUN : WALK) : 0;
+    const top = (want ? (want.run ? RUN : WALK) : route ? (route.run || shift ? RUN : WALK) : 0) * (getPace?.() ?? 1);
     pace += (top - pace) * (1 - Math.exp(-dt * (top > pace ? 14 : 22)));
     if (!top && pace < 0.1) pace = 0;
 

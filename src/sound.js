@@ -25,6 +25,7 @@ export function surfaceAt({ x, y, z }) {
     const s = L.stairs;
     return z < s.maxZ && x > s.topX && y > L.floorY + 0.05 ? 'stairs' : 'wood';
   }
+  if (y < -0.1) return 'water';                                        // the only floor below the grass is the pond's
   if (Math.abs(x) < 1.6 && z >= L.maxZ && z < 4.96) return 'wood';     // porch planks
   if (Math.abs(x) < 0.9 && z >= 4.96 && z < 5.38) return 'stone';      // front step
   if (STONES.some(([a, b]) => hypot(x - a, z - b) < 0.38)) return 'stone';
@@ -187,9 +188,17 @@ export function createEngine(ctx) {
       hiss(near, { f: 760 * p, q: 2, attack: 0.002, decay: 0.045, level: 0.11 * v });
       if (random() < 0.14) creak(near, { f: between(420, 620), pulse: between(45, 60), at: 0.03, length: 0.22, level: 0.03 });
     },
+    // A leg pushing through: a soft low swell, then a few drops falling back.
+    water(v, p, run) {
+      hiss(near, { f: 420 * p, end: 760 * p, q: 0.8, attack: 0.05, decay: run ? 0.2 : 0.26, level: 0.1 * v });
+      hiss(near, { f: 1500 * p, end: 900, q: 0.7, at: 0.05, attack: 0.03, decay: 0.12, level: 0.03 * v });
+      for (let i = 0; i < 2; i++) drip(near, between(0.12, 0.3), 0.018 * v);
+    },
   };
   // A few plucked notes from the band's scale, for the minigames.
   const chime = (notes, gap, level = 0.08, to = near) => notes.forEach((n, i) => { tone(to, { f: hz(n), at: i * gap, attack: 0.004, decay: 0.5, level, type: 'triangle' }); tone(to, { f: hz(n) * 2, at: i * gap, attack: 0.002, decay: 0.2, level: level * 0.25 }); });
+  // One drop: a tiny bubble whose pitch jumps up as it closes.
+  const drip = (to, at, level) => { const f = between(620, 1150); tone(to, { f, end: f * between(1.4, 1.8), at, attack: 0.004, decay: 0.045, level }); };
   const latch = (at, level) => {
     hiss(near, { f: 1500, q: 3, at, attack: 0.001, decay: 0.022, level });
     tone(near, { f: 640, end: 500, at, decay: 0.03, level: level * 0.35, type: 'triangle' });
@@ -198,6 +207,12 @@ export function createEngine(ctx) {
   const recipes = {
     step({ surface = 'grass', foot = 0, run = false } = {}) {
       (STEPS[surface] ?? STEPS.grass)((run ? 1.25 : 0.9) * between(0.78, 1.08), (foot ? 1.05 : 0.96) * between(0.92, 1.08), run);
+    },
+    splash({ out = false, run = false } = {}) {                    // stepping into the pond, or climbing out
+      const v = (out ? 0.6 : 1) * (run ? 1.25 : 1);
+      hiss(near, { f: out ? 700 : 520, end: out ? 1200 : 1500, q: 0.6, attack: 0.02, decay: 0.3, level: 0.12 * v });
+      if (!out) tone(near, { f: 150, end: 74, attack: 0.008, decay: 0.13, level: 0.09 * v });
+      for (let i = 0; i < (out ? 6 : 4); i++) drip(near, 0.12 + i * between(0.06, 0.12), between(0.014, 0.03) * v);
     },
     doorOpen() {
       latch(0, 0.12); latch(0.06, 0.07);
