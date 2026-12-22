@@ -1,7 +1,7 @@
 // Interior of Windlass House: floors, stairs, loft, furniture, inside lights.
 // Everything is in world space. See PLAN.md for the contract.
 import * as THREE from 'three';
-import { L, PAL as P, TEXELS, pixelTexture, toon, box3 } from './shared.js';
+import { L, PAL as P, TEXELS, pixelTexture, toon, shine, box3 } from './shared.js';
 
 const F = L.floorY;
 const LOFT = L.loft.y;
@@ -82,7 +82,7 @@ function makeMaterials() {
     bookF: toon({ map: spine(P.leaf, P.leafDark, P.leafLight) }),
     paper: both(toon({ color: P.white })),
     paperStripe: both(toon({ color: P.coralLight })),
-    glow: new THREE.MeshBasicMaterial({ color: P.glow }),
+    glow: new THREE.MeshBasicMaterial({ color: P.glow, ...shine(1) }),
   };
 }
 
@@ -587,7 +587,7 @@ export function createInterior({ sound = null } = {}) {
   solid(-2.55, -3, -1.45, -2.2, 1.2);
 
   const coldFire = emberTexture(); const flames = flameTextures();
-  const fireMat = new THREE.MeshBasicMaterial({ map: coldFire });
+  const fireMat = new THREE.MeshBasicMaterial({ map: coldFire, ...shine(0) });
   const fire = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.32), fireMat);
   fire.position.set(-2.16, F + 0.41, stove.z + 0.375); group.add(fire);
   const bars = moving('grate', 0, 0, 0, (b) => { for (let i = 0; i < 3; i++) b.box('ink', -2.31 + i * 0.13, F + 0.25, stove.z + 0.38, 0.03, 0.32, 0.015); });
@@ -614,6 +614,7 @@ export function createInterior({ sound = null } = {}) {
   tickers.push((dt, t) => {
     heat = THREE.MathUtils.clamp(heat + (stoveOn ? dt / 2 : -dt), 0, 1);
     fireMat.map = stoveOn ? flames[Math.floor(t * 7) % 3] : coldFire;
+    fireMat.opacity = stoveOn ? 1.9 + Math.floor(t * 7) % 3 * 0.2 : 1;
     stoveLight.intensity = stoveOn ? 2.6 + Math.floor(t * 7) % 3 * 0.4 : 0;
     kettle.rotation.z = heat === 1 ? Math.sin(t * 38) * 0.03 : 0;
     steam.forEach((m, i) => {
@@ -668,13 +669,13 @@ export function createInterior({ sound = null } = {}) {
   g.cyl('oak', -3.3, F + 0.46, 1.62, 0.24, 0.05); g.cyl('oak', -3.3, F, 1.62, 0.045, 0.46, { sides: 6 }); g.cyl('oak', -3.3, F, 1.62, 0.15, 0.04, { sides: 8 });
   g.cyl('mint', -3.38, F + 0.51, 1.56, 0.055, 0.1, { sides: 8 }); bookStack(g, -3.2, F + 0.51, 1.66, 3, 2);
   solid(-3.88, 1.18, -3.06, 1.86, 1.4);
-  const shadeMat = toon({ color: P.mustardLight, emissive: P.glow, emissiveIntensity: 0 });
+  const shadeMat = toon({ color: P.mustardLight, emissive: P.glow, emissiveIntensity: 0, ...shine() });
   const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.29, 0.32, 10), shadeMat);
   shade.position.set(-3.68, F + 1.5, 1.35); group.add(shade);
   g.cyl('coral', -3.68, F + 1.33, 1.35, 0.295, 0.03); g.cyl('coral', -3.68, F + 1.645, 1.35, 0.16, 0.03);
   const lampLight = light(P.mustardLight, -3.1, F + 1.35, 1.35, 4);
   let lampOn = false;
-  const setLamp = (on) => { lampOn = on; shadeMat.emissiveIntensity = on ? 0.85 : 0; lampLight.intensity = on ? 1.5 : 0; };
+  const setLamp = (on) => { lampOn = on; shadeMat.emissiveIntensity = on ? 0.85 : 0; shadeMat.opacity = on ? 1.7 : 1; lampLight.intensity = on ? 1.5 : 0; };
   addInteractable('lamp', 'Switch the lamp', -2.75, F, 1.4, 0.75, 0, () => { setLamp(!lampOn); hear('lamp', { on: lampOn }); });
   setLamp(true);
 
@@ -773,7 +774,7 @@ export function createInterior({ sound = null } = {}) {
     b.quad(picture(radioTexture()), -0.146, 0.2, 0, 0.54, 0.34, { ry: -HALF });
     b.box('stone', 0.08, 0.35, 0.2, 0.02, 0.5, 0.02, { rx: 0.35 });
   });
-  const dialMat = new THREE.MeshBasicMaterial({ color: P.woodDark });
+  const dialMat = new THREE.MeshBasicMaterial({ color: P.woodDark, ...shine(0) });
   const dial = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.07, 0.2), dialMat); dial.position.set(-0.15, 0.275, 0.13); radio.add(dial);
   const noteMats = [P.mustardLight, P.coralLight, P.mint].map((c) => new THREE.MeshBasicMaterial({ color: c }));
   const notes = noteMats.map((m, i) => {
@@ -787,7 +788,7 @@ export function createInterior({ sound = null } = {}) {
     radioOn = !radioOn;
     if (radioOn) tune.start(); else tune.stop();
     sound?.radio(radioOn);
-    dialMat.color.set(radioOn ? P.glow : P.woodDark);
+    dialMat.color.set(radioOn ? P.glow : P.woodDark); dialMat.opacity = radioOn ? 2 : 1;
     interactables.find((i) => i.id === 'radio').label = radioOn ? 'Hush the radio' : 'Play the radio';
   });
   tickers.push((dt, t) => {
@@ -831,6 +832,7 @@ export function createInterior({ sound = null } = {}) {
   tickers.push((dt, t) => plants.forEach((p, i) => { p.rotation.x = Math.sin(t * 0.8 + i * 2) * 0.018; p.rotation.z = Math.cos(t * 0.65 + i) * 0.018; }));
   g.box('ink', 1.39, 2.55, 0.44, 0.02, beamY - 2.55, 0.02);
   g.cyl('teal', 1.4, 2.3, 0.45, 0.32, 0.22, { top: 0.08, sides: 10 }); g.cyl('mustard', 1.4, 2.52, 0.45, 0.06, 0.06, { sides: 8 }); g.cyl('glow', 1.4, 2.25, 0.45, 0.09, 0.08, { sides: 8 });
+  g.cyl('glow', 1.4, 2.27, 0.45, 0.33, 0.035, { sides: 10 }); // lit rim, all that shows of the bulb from above
   const tableLight = light(P.glow, 1.4, 2.1, 0.45, 3.6); tableLight.intensity = 1.6;
 
   // ---- winch: brass wheel, rope drum, and a sandbag that rides up and down
@@ -957,11 +959,11 @@ export function createInterior({ sound = null } = {}) {
   // Lantern by the bed
   up.box('iron', -2.6, LOFT + 0.42, 2.5, 0.2, 0.04, 0.2); up.box('iron', -2.61, LOFT + 0.67, 2.49, 0.22, 0.04, 0.22); up.box('copper', -2.56, LOFT + 0.71, 2.54, 0.12, 0.06, 0.12); up.box('iron', -2.51, LOFT + 0.77, 2.55, 0.02, 0.08, 0.1);
   for (const [x, z] of [[-2.6, 2.5], [-2.425, 2.5], [-2.6, 2.675], [-2.425, 2.675]]) up.box('iron', x, LOFT + 0.46, z, 0.025, 0.21, 0.025);
-  const lanternMat = new THREE.MeshBasicMaterial({ color: P.glow });
+  const lanternMat = new THREE.MeshBasicMaterial({ color: P.glow, ...shine(1.2) });
   const lantern = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.19, 0.13), lanternMat); lantern.position.set(-2.5, LOFT + 0.56, 2.6); loft.add(lantern);
   const loftLight = light(P.glow, -2.45, LOFT + 0.95, 2.1, 4.2);
   let lanternOn = true; let level = 0;
-  const setLantern = () => { lanternMat.color.set(lanternOn ? P.glow : P.stone); loftLight.intensity = lanternOn && level ? 1.6 : 0; };
+  const setLantern = () => { lanternMat.color.set(lanternOn ? P.glow : P.stone); lanternMat.opacity = lanternOn ? 2.2 : 1; loftLight.intensity = lanternOn && level ? 1.6 : 0; };
   addInteractable('lantern', 'Dim the lantern', -2.35, LOFT, 2.0, 0.85, 1, () => {
     lanternOn = !lanternOn; setLantern(); hear('lantern', { on: lanternOn });
     interactables.find((i) => i.id === 'lantern').label = lanternOn ? 'Dim the lantern' : 'Wake the lantern';

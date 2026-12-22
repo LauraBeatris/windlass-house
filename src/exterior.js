@@ -1,7 +1,7 @@
 // The island, the cottage shell, the tower, the winch and the balloons.
 // Static geometry is merged by material into a handful of meshes per cutaway group.
 import * as THREE from 'three';
-import { L, PAL as P, TEXELS, pixelTexture, toon, box3 } from './shared.js';
+import { L, PAL as P, TEXELS, pixelTexture, toon, shine, box3 } from './shared.js';
 
 const { sin, cos, PI, abs, min, max, floor, hypot, round } = Math;
 const TAU = PI * 2;
@@ -20,8 +20,8 @@ const VERD_LOW = mixCol(P.verdigris, P.seaDark, 0.45), STONE_MID = mixCol(P.ston
 const tex = (w, h, draw, extra = {}) => ({
   w, h, mat: toon({ map: pixelTexture(w, h, draw, { repeat: true }), vertexColors: true, ...extra }),
 });
-const glowTex = (w, h, draw) => ({
-  w, h, mat: new THREE.MeshBasicMaterial({ map: pixelTexture(w, h, draw, { repeat: true }), vertexColors: true }),
+const glowTex = (w, h, draw, extra = {}) => ({
+  w, h, mat: new THREE.MeshBasicMaterial({ map: pixelTexture(w, h, draw, { repeat: true }), vertexColors: true, ...extra }),
 });
 // Alpha 0.5 in the target means "no outline here" (see render.js).
 const SOFT = { transparent: true, blending: THREE.NoBlending, opacity: 0.5, alphaTest: 0.25 };
@@ -47,7 +47,7 @@ function shingles(dark, base, midC, light, seed, rowH = 6) {
 function makeMaterials() {
   const M = {};
   M.solid = { w: 16, h: 16, mat: toon({ vertexColors: true }) };
-  M.glow = { w: 16, h: 16, mat: new THREE.MeshBasicMaterial({ vertexColors: true }) };
+  M.glow = { w: 16, h: 16, mat: new THREE.MeshBasicMaterial({ vertexColors: true, ...shine(1.3) }) };
   M.softSolid = { w: 16, h: 16, mat: toon({ vertexColors: true, ...SOFT, alphaTest: 0 }) };
 
   M.sea = shingles(P.seaDark, P.sea, SEA_MID, P.seaLight, 3);
@@ -144,17 +144,19 @@ function makeMaterials() {
     px(0, 0, P.cream, 6, 12); px(18, 0, P.cream, 6, 12); px(0, 12, P.cream, 3, 6); px(21, 12, P.cream, 3, 6); // curtains
     px(5, 0, P.sand, 1, 12); px(18, 0, P.sand, 1, 12); px(2, 12, P.sand, 1, 6); px(21, 12, P.sand, 1, 6);
     px(9, 18, P.coral, 4, 6); px(8, 17, P.coralDark, 6, 1); px(10, 12, P.leaf, 2, 5); px(8, 13, P.leaf, 2, 2); px(12, 11, P.leaf, 3, 2);
-  });
+  }, shine(0.28));
   M.paneSmall = glowTex(16, 14, (px) => { // the low upper windows, painted at their own size
     px(0, 0, P.mustardLight, 16, 14); px(0, 0, P.glow, 16, 7);
     for (const x of [0, 12]) { px(x, 0, P.cream, 4, 9); px(x === 0 ? 0 : 14, 9, P.cream, 2, 3); } px(3, 0, P.sand, 1, 9); px(12, 0, P.sand, 1, 9);
-  });
+  }, shine(0.28));
   M.paneIn = glowTex(24, 24, (px) => {
     px(0, 0, P.lilac, 24, 24); px(0, 9, '#d6dcf0', 24, 15); px(0, 17, P.mint, 24, 7);
     px(3, 12, P.white, 9, 3); px(5, 10, P.white, 5, 2); px(14, 15, P.white, 8, 2); px(16, 14, P.white, 4, 1);
     for (let i = 0; i < 7; i++) px(15 + i, 8 - i, P.white, 2, 1);
   });
 
+  // u runs +z -> +x -> -z -> -x. The -x side touches the house.
+  const TOWER_WINDOWS = [[14, 36], [34, 70], [54, 36], [76, 70], [94, 36], [14, 5], [54, 5], [94, 5]];
   M.tower = tex(160, 112, (px) => { // 6.8 units tall, wrapped once round
     px(0, 0, P.cream, 160, 112);
     const bare = mixCol(P.cream, P.sand, 0.4);
@@ -178,9 +180,7 @@ function makeMaterials() {
       px(x + 6, y + 2, P.wood, 1, 15); px(x + 2, y + 9, P.wood, 8, 1);
       px(x - 2, y + 19, P.stoneLight, 16, 2); px(x - 2, y + 21, P.stoneDark, 16, 1);
     };
-    // u runs +z -> +x -> -z -> -x. The -x side touches the house.
-    win(14, 36); win(34, 70); win(54, 36); win(76, 70); win(94, 36);
-    win(14, 5 + 0); win(54, 5 + 0); win(94, 5 + 0);
+    TOWER_WINDOWS.forEach(([x, y]) => win(x, y));
     for (const x of [6, 44, 70, 86, 108]) { // ivy climbing from the foot
       const n = 20 + floor(hash(x) * 26);
       for (let i = 0; i < n; i++) {
@@ -189,6 +189,16 @@ function makeMaterials() {
       }
     }
   });
+
+  // The tower's windows are painted on its wall, so a second picture says which texels are lit.
+  M.tower.mat.emissive = new THREE.Color('#6a5a3c');
+  M.tower.mat.emissiveMap = pixelTexture(160, 112, (px) => {
+    px(0, 0, '#000000', 160, 112);
+    for (const [x, y] of TOWER_WINDOWS) for (const [a, b, w, h] of [[2, 4, 4, 5], [7, 4, 3, 5], [2, 10, 4, 7], [7, 10, 3, 7]]) px(x + a, y + b, P.mustardLight, w, h);
+  }, { repeat: true });
+  M.tower.mat.onBeforeCompile = (s) => {
+    s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', '#include <opaque_fragment>\n  gl_FragColor.a += 0.3 * step( 0.1, emissiveColor.r );');
+  };
 
   M.copper = tex(96, 32, (px) => {
     px(0, 0, P.copper, 96, 32);
@@ -1049,6 +1059,7 @@ function clothes() {
 
 export function createExterior() {
   const group = new THREE.Group(); group.name = 'exterior';
+  const porchLight = new THREE.PointLight(P.glow, 2.2, 3, 1.2); porchLight.position.set(0.75, 1.9, 3.75); group.add(porchLight); // the porch lamp, on the door and boards
   const colliders = [], walkables = [];
   const names = ['base', 'front', 'back', 'left', 'right', 'roof', 'tower', 'stub'];
   const B = Object.fromEntries(names.map((n) => [n, new Builder()])), dome = new Builder();

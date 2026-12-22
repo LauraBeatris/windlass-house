@@ -41,8 +41,9 @@ const quadVert = /* glsl */`
 // Depth is linear in an orthographic view, so its second difference is zero on any flat surface,
 // a small step at a crease (the normal changes) and a big step at a silhouette.
 const edgeFrag = /* glsl */`
-  uniform sampler2D tColor, tDepth;
-  uniform float uRange, uPx;
+  uniform sampler2D tColor, tDepth, tGlow;
+  uniform float uRange, uPx, uCell;
+  uniform ivec2 uOff;
   uniform vec3 uInk;
   out vec4 outColor;
   ivec2 lim;
@@ -108,7 +109,50 @@ const edgeFrag = /* glsl */`
         if (open < 4.5) col = col * vec3(0.52, 0.50, 0.62) + uInk * 0.12;
       }
     }
+    // Glow round lamps and lit windows, in flat steps so that it stays pixel art. The lamp itself keeps its colour.
+    if (src.a < 1.01) {
+      vec3 g = texture(tGlow, (gl_FragCoord.xy + vec2(uOff)) / (uCell * vec2(textureSize(tGlow, 0)))).rgb;
+      float m = max(g.r, max(g.g, g.b));
+      if (m > 0.02) {
+        float k = floor((1.0 - exp(-m * 1.5)) * 9.0 + 0.5) / 9.0;
+        vec3 tint = g / m;
+        // Mostly the surface's own colour lit up, with a little haze on top, so dark shingles stay rich.
+        col = min(col + k * tint * (0.13 + 0.62 * col) * (1.15 - col), vec3(1.0));
+      }
+    }
     outColor = vec4(col, 1.0);
+  }`;
+
+// Gathers the shining pixels (alpha above 1) into cells. uOff ties the cells to the world, not the screen,
+// so the light does not crawl while the picture scrolls.
+const gatherFrag = /* glsl */`
+  uniform sampler2D tColor;
+  uniform int uN;
+  uniform ivec2 uOff;
+  out vec4 outColor;
+  void main() {
+    ivec2 at = ivec2(gl_FragCoord.xy) * uN - uOff, lim = textureSize(tColor, 0) - 1;
+    vec3 sum = vec3(0.0);
+    for (int y = 0; y < uN; y++) for (int x = 0; x < uN; x++) {
+      vec4 s = texelFetch(tColor, clamp(at + ivec2(x, y), ivec2(0), lim), 0);
+      sum += s.rgb * max(0.0, s.a - 1.0);
+    }
+    outColor = vec4(sum / float(uN * uN), 1.0);
+  }`;
+// One direction of a soft spread: a tight core and a wide skirt.
+const spreadFrag = /* glsl */`
+  uniform sampler2D tColor;
+  uniform ivec2 uDir;
+  uniform float uGain;
+  out vec4 outColor;
+  void main() {
+    ivec2 p = ivec2(gl_FragCoord.xy), lim = textureSize(tColor, 0) - 1;
+    vec3 sum = vec3(0.0);
+    for (int i = -12; i <= 12; i++) {
+      float d = float(i), w = 0.10 * exp(-d * d / 8.0) + 0.065 * exp(-d * d / 60.0);
+      sum += texelFetch(tColor, clamp(p + uDir * i, ivec2(0), lim), 0).rgb * w;
+    }
+    outColor = vec4(sum * uGain, 1.0);
   }`;
 
 const blitFrag = /* glsl */`
@@ -155,6 +199,9 @@ export function createRenderer(canvas) {
   const edged = new THREE.WebGLRenderTarget(4, 4, {
     magFilter: THREE.NearestFilter, minFilter: THREE.NearestFilter, depthBuffer: false,
   });
+  // Glow is worked out in cells of a sixteenth of a wall unit or so, whatever the zoom.
+  const glowTarget = () => new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false });
+  const glowA = glowTarget(), glowB = glowTarget();
   const quadCam = new THREE.Camera();
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
   quad.frustumCulled = false;
@@ -166,7 +213,10 @@ export function createRenderer(canvas) {
   const edgeMat = quadMat(edgeFrag, {
     tColor: { value: lowRes.texture }, tDepth: { value: lowRes.depthTexture },
     uRange: { value: camera.far - camera.near }, uPx: { value: 1 }, uInk: { value: ink },
+    tGlow: { value: glowA.texture }, uCell: { value: 2 }, uOff: { value: new THREE.Vector2() },
   });
+  const gatherMat = quadMat(gatherFrag, { tColor: { value: lowRes.texture }, uN: { value: 2 }, uOff: { value: new THREE.Vector2() } });
+  const spreadMat = quadMat(spreadFrag, { tColor: { value: null }, uDir: { value: new THREE.Vector2() }, uGain: { value: 2.1 } });
   const blitMat = quadMat(blitFrag, {
     tColor: { value: edged.texture }, uScale: { value: 1 }, uSS: { value: 1 }, uShift: { value: new THREE.Vector2() },
   });
@@ -194,6 +244,15 @@ export function createRenderer(canvas) {
     settle(true);
   }
 
+  // Cells are 2 pixels wide where a texel is one pixel, and grow with it further in.
+  let cells = 2;
+  function glowCells(force) {
+    const n = Math.max(2, Math.round(view.density / UNIT * 2));
+    if (n === cells && !force) return;
+    cells = n;
+    for (const t of [glowA, glowB]) t.setSize(Math.ceil(view.width / n) + 1, Math.ceil(view.height / n) + 1);
+  }
+
   // Sizes the targets for a grain; only touches the GPU when something changed.
   function setGrain({ scale, ss }, force = false) {
     if (!force && scale === view.scale && ss === view.ss) return;
@@ -203,6 +262,7 @@ export function createRenderer(canvas) {
     view.width = view.cols * ss; view.height = view.rows * ss;
     lowRes.setSize(view.width, view.height);
     edged.setSize(view.width, view.height);
+    glowCells(true);
   }
   const grainAt = (i) => grain(ZOOMS[i] / UNIT * view.base, view.base);
   function settle(force) {
@@ -251,6 +311,9 @@ export function createRenderer(canvas) {
     // Snap to whole texels on screen, then give the remainder back at device-pixel precision.
     const sx = target.dot(right) * ppu, sy = target.dot(up) * ppu;
     const ix = Math.round(sx), iy = Math.round(sy);
+    glowCells();
+    const n = cells;
+    gatherMat.uniforms.uOff.value.set(((ix - (view.width >> 1)) % n + n) % n, ((iy - (view.height >> 1)) % n + n) % n);
     blitMat.uniforms.uShift.value.set(
       Math.round((sx - ix) * cell), Math.round((sy - iy) * cell));
     offset.copy(right).multiplyScalar(ix / ppu).addScaledVector(up, iy / ppu)
@@ -279,6 +342,12 @@ export function createRenderer(canvas) {
     renderer.info.reset();
     renderer.setRenderTarget(lowRes);
     renderer.render(scene, camera);
+    gatherMat.uniforms.uN.value = edgeMat.uniforms.uCell.value = cells;
+    edgeMat.uniforms.uOff.value.copy(gatherMat.uniforms.uOff.value);
+    pass(gatherMat, glowA);
+    const spread = spreadMat.uniforms;
+    spread.tColor.value = glowA.texture; spread.uDir.value.set(1, 0); pass(spreadMat, glowB);
+    spread.tColor.value = glowB.texture; spread.uDir.value.set(0, 1); pass(spreadMat, glowA);
     edgeMat.uniforms.uPx.value = 1 / view.density;
     pass(edgeMat, edged);
     blitMat.uniforms.uScale.value = view.scale;
