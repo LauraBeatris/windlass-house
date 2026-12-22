@@ -105,15 +105,16 @@ async function start() {
     load('interior.js', (m) => m.createInterior({ sound }), placeholderInterior).then((made) => { loading?.step('rooms'); return made; }),
     load('kid.js', (m) => m.createKid(), placeholderKid).then((made) => { loading?.step('juno'); return made; }),
   ]);
-  const pond = exterior.pond;
+  const { pond, washing } = exterior;
   kid.onStep = (foot) => { sound.step(foot, controls.position); pond.step(foot, controls.position, kid.group.rotation.y); };
   pond.events.splash = (how) => sound.play('splash', how);
+  washing.events.rustle = (how) => sound.play('swish', how);
   shade(interior.group); shade(kid.group);
   scene.add(interior.group, kid.group);
   const showThrough = px.showThrough(kid.group);
 
   const joined = (key) => { const out = []; return () => { out.length = 0; for (const c of exterior[key]) out.push(c); for (const c of interior[key]) out.push(c); return out; }; };
-  const args = { kid, dom: canvas, getColliders: joined('colliders'), getWalkables: joined('walkables'), getCameraYaw: () => px.yaw, getRay: px.getRay, getPace: () => pond.pace, claim: (e) => pointer?.claim(e) ?? false };
+  const args = { kid, dom: canvas, getColliders: joined('colliders'), getWalkables: joined('walkables'), getCameraYaw: () => px.yaw, getRay: px.getRay, getPace: () => pond.pace * washing.pace, claim: (e) => pointer?.claim(e) ?? false };
   let pointer = null;
   const controls = await load('controls.js', (m) => m.createControls(args), () => placeholderControls(args));
 
@@ -212,7 +213,7 @@ async function start() {
     exterior.setCutaway(false, px.yaw, 0);
     showThrough(false, dt);
     pond.update(dt, time, { position: controls.position });
-    exterior.update(dt, time); things?.update(dt, time);
+    exterior.update(dt, time); things?.update(dt, time); washing.update(dt, { kid, camera });
     sky.update(dt, time, camera, px.target);
     sound.update(dt, time, { position: controls.position, inside: false, door, away: true });
   }
@@ -241,7 +242,7 @@ async function start() {
     px.update(dt);
     exterior.setCutaway(inside, px.yaw, level);
     showThrough(!inside && exterior.covers(p.x, p.y + 0.7, p.z, px.yaw), dt);
-    exterior.update(dt, time); things?.update(dt, time);
+    exterior.update(dt, time); things?.update(dt, time); washing.update(dt, { kid, camera });
     interior.update(dt, time);
     sky.update(dt, time, camera, px.target);
     sound.update(dt, time, { position: p, inside, door, goatAwake: things?.goatAwake });
