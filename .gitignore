@@ -1,0 +1,9 @@
+.DS_Store
+.vercel
+.env*
+*.log
+
+# Local working files
+.claude/
+PLAN.md
+.check-snapshot/

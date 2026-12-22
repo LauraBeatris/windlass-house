@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Windlass House</title>
+<meta name="description" content="A small explorable pixel-art cottage, held up by five patchwork balloons.">
+<meta name="theme-color" content="#b6b0ea">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath fill='%2374476b' d='M2 0h4v1h1v1h1v2H0V2h1V1h1z'/%3E%3Cpath fill='%234a8a7f' d='M1 4h6v4H1z'/%3E%3Cpath fill='%23e0685a' d='M3 5h2v3H3z'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;600&display=swap">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+<style>
+  :root { --ink: #2b1f33; --cream: #fbeecb; --sand: #dfb988; --coral: #e0685a; --mustard: #f6d07a; --edge: max(14px, env(safe-area-inset-bottom)); }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; overflow: hidden; background: #cfcdf2; overscroll-behavior: none; }
+  body { font: 400 17px/1.25 "Pixelify Sans", ui-monospace, Menlo, monospace; color: var(--ink); -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+  #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; image-rendering: pixelated; outline: none; }
+  #veil { position: fixed; inset: 0; display: grid; place-items: center; background: #cfcdf2; font-size: 22px; transition: opacity .5s steps(5); pointer-events: none; }
+  .ready #veil { opacity: 0; }
+
+  /* Stepped corners, like the rest of the pixels. */
+  .plate { background: var(--cream); color: var(--ink); border: 0; box-shadow: 0 -3px 0 0 var(--ink), 0 3px 0 0 var(--ink), -3px 0 0 0 var(--ink), 3px 0 0 0 var(--ink), inset 0 -3px 0 0 var(--sand); }
+  button.plate { font: inherit; cursor: pointer; }
+  button.plate:hover { background: var(--mustard); }
+  button.plate:active { translate: 0 3px; box-shadow: 0 -3px 0 0 var(--ink), 0 3px 0 0 var(--ink), -3px 0 0 0 var(--ink), 3px 0 0 0 var(--ink), inset 0 3px 0 0 var(--sand); }
+  button.plate:focus-visible { outline: 3px solid var(--coral); outline-offset: 5px; }
+  button.plate:disabled { opacity: .45; cursor: default; }
+
+  #tools { position: fixed; right: 17px; bottom: calc(var(--edge) + 3px); display: flex; gap: 12px; }
+  #tools button { width: 44px; height: 44px; display: grid; place-items: center; padding: 0; }
+  #tools svg { width: 24px; height: 24px; shape-rendering: crispEdges; fill: currentColor; }
+  #tools .gap { width: 0; }
+
+  #hint { position: fixed; left: 17px; bottom: calc(var(--edge) + 3px); padding: 9px 13px 11px; max-width: calc(100vw - 280px); transition: opacity .4s steps(4); }
+  #hint b { font-weight: 600; color: #a8403f; }
+  #hint span + span::before { content: "·"; margin: 0 .45em; color: #b98357; }
+  #hint.gone { opacity: 0; pointer-events: none; }
+  .touch-only { display: none; }
+
+  #label { position: fixed; left: 0; top: 0; padding: 6px 12px 9px; min-height: 40px; white-space: nowrap; will-change: transform; }
+  #label[hidden] { display: none; }
+  #label kbd { font: inherit; font-weight: 600; background: var(--ink); color: var(--cream); padding: 0 7px 2px; margin-right: 8px; }
+
+  #oops { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; font-size: 20px; }
+  #oops[hidden] { display: none; }
+
+  @media (pointer: coarse), (max-width: 640px) {
+    .key-only { display: none !important; }
+    .touch-only { display: inline; }
+    #hint .touch-only::before { content: none; }
+    #label kbd { display: none; }
+    #label { min-height: 44px; padding: 9px 16px 12px; }
+    #hint { left: 17px; right: 17px; bottom: calc(var(--edge) + 68px); max-width: none; width: fit-content; margin: 0 auto; text-align: center; }
+    #tools { left: 17px; }
+    #tools .gap { flex: 1; }
+  }
+  @media (prefers-reduced-motion: reduce) { #veil, #hint { transition: none; } }
+</style>
+</head>
+<body>
+<canvas id="view" tabindex="0" aria-label="Windlass House, a pixel-art cottage on a floating island"></canvas>
+
+<div id="hint" class="plate" role="note">
+  <span class="key-only"><b>WASD</b> or click to walk</span><span class="key-only"><b>Shift</b> run</span><span class="key-only"><b>Q E</b> turn</span><span class="key-only"><b>Scroll</b> zoom</span>
+  <span class="touch-only">Tap the ground to walk</span>
+</div>
+<button id="label" class="plate" type="button" hidden><kbd>F</kbd><span></span></button>
+
+<nav id="tools" aria-label="Camera">
+  <button class="plate" type="button" data-act="left" aria-label="Turn view left" title="Turn left (Q)"><svg viewBox="0 0 12 12"><path d="M3 1h1v1h4v1h2v1h1v4h-1v1H8v1H4V9h4V8h1V4H8V3H4v2H3V4H2V3H1V2h2z"/></svg></button>
+  <button class="plate" type="button" data-act="right" aria-label="Turn view right" title="Turn right (E)"><svg viewBox="0 0 12 12"><path d="M9 1H8v1H4v1H2v1H1v4h1v1h2v1h4V9H4V8H3V4h1V3h4v2h1V4h1V3h1V2H9z"/></svg></button>
+  <span class="gap"></span>
+  <button class="plate" type="button" data-act="out" aria-label="Zoom out" title="Zoom out"><svg viewBox="0 0 12 12"><path d="M2 5h8v2H2z"/></svg></button>
+  <button class="plate" type="button" data-act="in" aria-label="Zoom in" title="Zoom in"><svg viewBox="0 0 12 12"><path d="M5 2h2v3h3v2H7v3H5V7H2V5h3z"/></svg></button>
+</nav>
+<div id="veil" aria-hidden="true">Letting out rope…</div>
+<div id="oops" class="plate" hidden>This little world needs WebGL, and it did not start in this browser.</div>
+<script type="module" src="./src/main.js?v=zoom-min"></script>
+</body>
+</html>
