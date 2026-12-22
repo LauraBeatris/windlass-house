@@ -37,8 +37,11 @@
   #tools button { width: 44px; height: 44px; display: grid; place-items: center; padding: 0; }
   #tools svg { width: 24px; height: 24px; shape-rendering: crispEdges; fill: currentColor; }
   #tools .gap { width: 0; }
+  #tools [hidden] { display: none; }
+  #tools .hush, #tools .off .loud { display: none; }
+  #tools .off .hush { display: inline; }
 
-  #hint { position: fixed; left: 17px; bottom: calc(var(--edge) + 3px); padding: 9px 13px 11px; max-width: calc(100vw - 280px); transition: opacity .4s steps(4); }
+  #hint { position: fixed; left: 17px; bottom: calc(var(--edge) + 3px); padding: 9px 13px 11px; max-width: calc(100vw - 336px); transition: opacity .4s steps(4); }
   #hint b { font-weight: 600; color: #a8403f; }
   #hint span + span::before { content: "·"; margin: 0 .45em; color: #b98357; }
   #hint.gone { opacity: 0; pointer-events: none; }
@@ -73,15 +76,16 @@
 </div>
 <button id="label" class="plate" type="button" hidden><kbd>F</kbd><span></span></button>
 
-<nav id="tools" aria-label="Camera">
+<nav id="tools" aria-label="View and sound">
   <button class="plate" type="button" data-act="left" aria-label="Turn view left" title="Turn left (Q)"><svg viewBox="0 0 12 12"><path d="M3 1h1v1h4v1h2v1h1v4h-1v1H8v1H4V9h4V8h1V4H8V3H4v2H3V4H2V3H1V2h2z"/></svg></button>
   <button class="plate" type="button" data-act="right" aria-label="Turn view right" title="Turn right (E)"><svg viewBox="0 0 12 12"><path d="M9 1H8v1H4v1H2v1H1v4h1v1h2v1h4V9H4V8H3V4h1V3h4v2h1V4h1V3h1V2H9z"/></svg></button>
+  <button class="plate" type="button" data-act="mute" aria-label="Turn sound off" title="Sound off (M)"><svg viewBox="0 0 12 12"><path d="M1 4h2V3h1V2h2v8H4V9H3V8H1z"/><path class="loud" d="M7 5h1v2H7zM8 3h1v1h1v4H9v1H8V8h1V4H8z"/><path class="hush" d="M7 4h1v1h1v1h1V5h1V4h1v1h-1v1h-1v1h1v1h1v1h-1V8h-1V7H9v1H8v1H7V8h1V7h1V6H8V5H7z"/></svg></button>
   <span class="gap"></span>
   <button class="plate" type="button" data-act="out" aria-label="Zoom out" title="Zoom out"><svg viewBox="0 0 12 12"><path d="M2 5h8v2H2z"/></svg></button>
   <button class="plate" type="button" data-act="in" aria-label="Zoom in" title="Zoom in"><svg viewBox="0 0 12 12"><path d="M5 2h2v3h3v2H7v3H5V7H2V5h3z"/></svg></button>
 </nav>
 <div id="veil" aria-hidden="true">Letting out rope…</div>
 <div id="oops" class="plate" hidden>This little world needs WebGL, and it did not start in this browser.</div>
-<script type="module" src="./src/main.js?v=zoom-min"></script>
+<script type="module" src="./src/main.js?v=sound-1"></script>
 </body>
 </html>

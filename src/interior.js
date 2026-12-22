@@ -169,14 +169,15 @@ function floorTexture(x0, z0, x1, z1, shadows) {
   const w = Math.round((x1 - x0) * TEXELS); const h = Math.round((z1 - z0) * TEXELS);
   const JOINTS = [37, 90, 14, 66, 112, 45, 81, 22, 101, 58, 8, 73];
   const NICKS = [[12, 1, 5], [60, 2, 7], [97, 1, 4], [30, 2, 6], [78, 1, 5], [118, 2, 4]];
-  const tones = [P.sand, P.woodLight, P.wood, P.woodDark, P.ink];
+  const worn = '#' + new THREE.Color(P.woodLight).lerp(new THREE.Color(P.sand), 0.42).getHexString();
+  const tones = [worn, P.woodLight, P.wood, P.woodDark, P.ink];
   return pixelTexture(w, h, (px) => {
     for (let y = 0; y < h; y++) {
       const row = Math.floor(y / 4); const v = y % 4;
       const joint = JOINTS[row % 12]; const nick = NICKS[(row * 5) % 6];
       for (let x = 0; x < w; x++) {
         let t = 1;
-        if (v === 0 && (x + row * 9) % 23 < 11) t = 0;                 // worn upper edge
+        if (v === 0 && (x + row * 17) % 41 < 9) t = 0;                 // worn upper edge
         if (v === nick[1] && x >= nick[0] && x < nick[0] + nick[2]) t = row % 3 ? 2 : 0;
         if (v === 3 || x === joint || x === (joint + 64) % 128) t = 2;  // seams
         for (const [a, b, c, d] of shadows) {
@@ -397,8 +398,20 @@ function gliderGeometry(b, stripe = true) {
 
 // ---------------------------------------------------------------- radio tune
 
-// A little original chime loop, made of sine partials. No audio context until it is switched on.
-function makeTune() {
+// Used when no sound module is passed in, as on the dev page.
+function ownBus() {
+  let bus = null;
+  return () => {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!bus && AC) { const ctx = new AC(); bus = { ctx, out: ctx.destination }; }
+    if (bus) bus.ctx.resume().catch(() => {});
+    return bus;
+  };
+}
+
+// A little original chime loop, made of sine partials. getBus() -> { ctx, out }, or null while sound is off:
+// the radio then plays silently and is heard as soon as there is a bus.
+function makeTune(getBus) {
   const STEP = 0.24;
   // Semitones above D5; null rests. 32 steps.
   const LEAD = [0, null, 4, 7, null, 9, 7, null, 12, null, 9, null, 7, 4, null, null, 2, null, 5, 9, null, 7, 5, null, 4, null, 2, null, 0, null, null, null];
@@ -418,6 +431,12 @@ function makeTune() {
     }
   };
   const pump = () => {
+    if (!ctx) {
+      const bus = getBus();
+      if (!bus) return;
+      ctx = bus.ctx; out = ctx.createGain(); out.gain.value = 0; out.connect(bus.out);
+      out.gain.setTargetAtTime(0.5, ctx.currentTime, 0.03);
+    }
     if (next < ctx.currentTime) next = ctx.currentTime + 0.05; // tab was asleep
     while (next < ctx.currentTime + 0.35) {
       const i = step % 32;
@@ -428,13 +447,12 @@ function makeTune() {
   };
   return {
     start() {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
-      if (!ctx) { ctx = new AC(); out = ctx.createGain(); out.connect(ctx.destination); }
-      ctx.resume().catch(() => {});
-      out.gain.cancelScheduledValues(ctx.currentTime);
-      out.gain.setTargetAtTime(0.5, ctx.currentTime, 0.03);
-      step = 0; next = ctx.currentTime + 0.08;
+      step = 0; next = 0;
+      if (ctx) {
+        out.gain.cancelScheduledValues(ctx.currentTime);
+        out.gain.setTargetAtTime(0.5, ctx.currentTime, 0.03);
+        next = ctx.currentTime + 0.08;
+      }
       clearInterval(timer); timer = setInterval(pump, 100); pump();
     },
     stop() {
@@ -446,7 +464,9 @@ function makeTune() {
 
 // ---------------------------------------------------------------- the interior
 
-export function createInterior() {
+// sound (src/sound.js) is optional: without it only the radio is heard.
+export function createInterior({ sound = null } = {}) {
+  const hear = (name, options) => sound?.play(name, options);
   const M = makeMaterials();
   const group = new THREE.Group();
   group.name = 'interior';
@@ -588,6 +608,7 @@ export function createInterior() {
   let stoveOn = false; let heat = 0;
   addInteractable('stove', 'Light the stove', -2, F, -1.85, 0.95, 0, () => {
     stoveOn = !stoveOn;
+    hear('stove', { on: stoveOn }); sound?.stove(stoveOn);
     interactables.find((i) => i.id === 'stove').label = stoveOn ? 'Damp the stove' : 'Light the stove';
   });
   tickers.push((dt, t) => {
@@ -654,7 +675,7 @@ export function createInterior() {
   const lampLight = light(P.mustardLight, -3.1, F + 1.35, 1.35, 4);
   let lampOn = false;
   const setLamp = (on) => { lampOn = on; shadeMat.emissiveIntensity = on ? 0.85 : 0; lampLight.intensity = on ? 1.5 : 0; };
-  addInteractable('lamp', 'Switch the lamp', -2.75, F, 1.4, 0.75, 0, () => setLamp(!lampOn));
+  addInteractable('lamp', 'Switch the lamp', -2.75, F, 1.4, 0.75, 0, () => { setLamp(!lampOn); hear('lamp', { on: lampOn }); });
   setLamp(true);
 
   // Tall plant in the corner
@@ -677,8 +698,13 @@ export function createInterior() {
   })));
   const globeTilt = new THREE.Group(); globeTilt.position.set(-2.75, F + 1.35, 2.78); globeTilt.rotation.z = -0.4; globeTilt.add(globe); group.add(globeTilt);
   let globeSpin = 0.15;
-  addInteractable('globe', 'Spin the globe', -2.5, F, 2.25, 0.8, 0, () => { globeSpin = 14; });
-  tickers.push((dt) => { globeSpin += (0.15 - globeSpin) * Math.min(1, dt * 0.9); globe.rotation.y += globeSpin * dt; });
+  addInteractable('globe', 'Spin the globe', -2.5, F, 2.25, 0.8, 0, () => { globeSpin = 14; hear('globe'); });
+  tickers.push((dt) => {
+    globeSpin += (0.15 - globeSpin) * Math.min(1, dt * 0.9);
+    const notch = Math.floor(globe.rotation.y);
+    globe.rotation.y += globeSpin * dt;
+    if (globeSpin > 0.7 && Math.floor(globe.rotation.y) !== notch) hear('globeTick', { level: 0.35 + globeSpin / 22 });
+  });
 
   // Umbrella pot beside the door
   g.cyl('teal', -1.08, F, 2.78, 0.13, 0.42, { top: 0.15, sides: 8 }); g.cyl('mint', -1.08, F + 0.3, 2.78, 0.155, 0.05, { sides: 8 });
@@ -718,13 +744,15 @@ export function createInterior() {
   addInteractable('chart', 'Draw the chart', 1.45, F, 1.35, 1.0, 0, () => {
     if (goal > drawn) return;
     const next = chart.stops.find((s) => s > drawn);
-    if (next) goal = next; else { drawn = goal = chart.stops[0]; chart.reveal(drawn); }  // unroll a fresh sheet
+    if (next) goal = next; else { drawn = goal = chart.stops[0]; chart.reveal(drawn); hear('paper'); }  // unroll a fresh sheet
     const it = interactables.find((i) => i.id === 'chart');
     it.label = goal === chart.stops[2] ? 'Unroll a fresh chart' : goal === chart.stops[1] ? 'Plot a route' : 'Draw the chart';
   });
   tickers.push((dt, t) => {
     if (goal > drawn) {
+      const stroke = Math.floor(drawn / 2);
       drawn = Math.min(goal, drawn + dt * 14);
+      if (Math.floor(drawn / 2) !== stroke) hear('scratch');
       chart.reveal(Math.floor(drawn));
       const [x, y, , n = 1] = chart.ops[Math.min(Math.floor(drawn), chart.ops.length - 1)];
       pencil.position.set(ccx - cw / 2 + ((x + n) / chart.W) * cw, T.y + 0.03 + Math.abs(Math.sin(t * 22)) * 0.02, ccz - cd / 2 + ((y + 0.5) / chart.H) * cd);
@@ -754,7 +782,7 @@ export function createInterior() {
     part(0, 0, 0.1, 0.08); part(0.045, 0.11, 0.03, 0.2); if (i !== 1) part(0.09, 0.19, 0.05, 0.05);
     n.visible = false; group.add(n); return n;
   });
-  const tune = makeTune(); let radioOn = false;
+  const tune = makeTune(sound ? sound.bus : ownBus()); let radioOn = false;
   addInteractable('radio', 'Play the radio', 3.15, F, 0.8, 0.8, 0, () => {
     radioOn = !radioOn;
     if (radioOn) tune.start(); else tune.stop();
@@ -786,8 +814,9 @@ export function createInterior() {
 
   // ---- rigging lines from wall to wall: thin, so they never hide the room. Hanging plants and the lamp over the table
   const beamY = 4.15;
+  const line = toon({ color: P.woodLight, transparent: true }); // transparent only so that it casts no shadow: one this thin breaks into dashes
   for (const x of [1.4, 3.2]) {
-    g.box('ash', x - 0.025, beamY - 0.01, L.minZ, 0.05, 0.05, 6);
+    g.box(line, x - 0.025, beamY - 0.01, L.minZ, 0.05, 0.05, 6);
     for (const z of [L.minZ, L.maxZ - 0.09]) g.cyl('copper', x, beamY - 0.03, z + 0.045, 0.1, 0.09, { rx: HALF, sides: 8 });
   }
   const hanging = (x, z, y, pot, lengths) => moving('hanging plant', x, beamY, z, (b) => {
@@ -833,14 +862,19 @@ export function createInterior() {
     b.cyl('coral', 0, -0.05, 0, 0.075, 0.05, { sides: 8 }); b.cyl('clothMustard', 0, 0, 0, 0.05, 0.07, { top: 0.09, sides: 8 }); b.box('clothCoral', 0.13, -0.38, -0.08, 0.07, 0.15, 0.16);
   });
   ropeTex.repeat.set(1, 12);
-  let hoist = 0; let hoistGoal = 0;
+  let hoist = 0; let hoistGoal = 0; let pawl = 0;
   addInteractable('winch', 'Turn the winch', 3.05, F, 1.55, 0.75, 0, () => {
-    hoistGoal = hoistGoal ? 0 : 1;
+    hoistGoal = hoistGoal ? 0 : 1; hear('winch');
     interactables.find((i) => i.id === 'winch').label = hoistGoal ? 'Let the winch down' : 'Turn the winch';
   });
   tickers.push((dt) => {
     const d = hoistGoal - hoist; if (d) hoist += Math.sign(d) * Math.min(Math.abs(d), dt / 3);
     const e = hoist * hoist * (3 - 2 * hoist);
+    if (d) {
+      const tooth = Math.floor(e * 24);                       // ratchet: eight clicks a turn
+      if (tooth !== pawl) { pawl = tooth; hear('winchTick'); }
+      if (hoist === hoistGoal) hear('winchStop');
+    }
     wheel.rotation.z = drum.rotation.z = -e * Math.PI * 6;
     const y = 2.45 + e * 1.25;
     bag.position.y = y; fall.scale.y = pulleyY - y; fall.position.set(W.x + 0.19, (pulleyY + y) / 2, 1.62);
@@ -928,7 +962,7 @@ export function createInterior() {
   let lanternOn = true; let level = 0;
   const setLantern = () => { lanternMat.color.set(lanternOn ? P.glow : P.stone); loftLight.intensity = lanternOn && level ? 1.6 : 0; };
   addInteractable('lantern', 'Dim the lantern', -2.35, LOFT, 2.0, 0.85, 1, () => {
-    lanternOn = !lanternOn; setLantern();
+    lanternOn = !lanternOn; setLantern(); hear('lantern', { on: lanternOn });
     interactables.find((i) => i.id === 'lantern').label = lanternOn ? 'Dim the lantern' : 'Wake the lantern';
   });
 
@@ -954,7 +988,7 @@ export function createInterior() {
   const flight = new THREE.CatmullRomCurve3([home.clone(), at(-1.2, 4.75, -0.1), at(0.1, 4.75, -0.45), ...circle, at(2.4, 4.8, -0.9), at(3.3, 4.85, 0.1), at(2.9, 4.8, 1.6), at(1.0, 4.85, 2.1), at(-0.9, 4.8, 1.5), home.clone()], false, 'centripetal');
   flight.arcLengthDivisions = 400;
   let flying = -1; const ahead = new THREE.Vector3(); const nose = new THREE.Vector3(); const basis = new THREE.Matrix4(); const upv = new THREE.Vector3(); const side = new THREE.Vector3();
-  addInteractable('glider', 'Fly the glider', -1.5, LOFT, 0.45, 0.85, 1, () => { if (flying < 0) { flying = 0; upv.set(0, 1, 0); } });
+  addInteractable('glider', 'Fly the glider', -1.5, LOFT, 0.45, 0.85, 1, () => { if (flying < 0) { flying = 0; upv.set(0, 1, 0); hear('gliderAway'); } });
   tickers.push((dt, t) => {
     darts.forEach((d, i) => {
       if (i === 0 && flying >= 0) return;
@@ -962,9 +996,11 @@ export function createInterior() {
     });
     if (flying < 0) return;
     flying += dt / 5.5;
-    if (flying >= 1) { flying = -1; hero.position.copy(home); return; }
+    if (flying >= 1) { flying = -1; hero.position.copy(home); sound?.glider(0, 0); hear('gliderHome'); return; }
     flight.getPointAt(flying, hero.position);
     flight.getTangentAt(flying, nose);
+    // Air over the wings: fades in and out, and lifts in the dive of the loop.
+    sound?.glider(Math.min(1, flying * 8, (1 - flying) * 7) * (0.6 + 0.4 * Math.abs(nose.y)), -nose.y);
     // Carry the up vector along the path so the loop flips the dart over, then ease it level again.
     if (Math.abs(nose.y) < 0.35 && upv.y > 0) upv.lerp(ahead.set(0, 1, 0), Math.min(1, dt * 4));
     upv.addScaledVector(nose, -upv.dot(nose)).normalize();

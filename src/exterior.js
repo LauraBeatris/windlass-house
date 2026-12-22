@@ -13,7 +13,7 @@ const hash = (x, y = 0) => { const s = sin(x * 127.1 + y * 311.7) * 43758.5453; 
 // ------------------------------------------------------------------ materials
 
 const LEAF_MID = mixCol(P.leaf, P.leafLight, 0.42), LEAF_LOW = mixCol(P.leaf, P.leafDark, 0.45);
-const SEA_MID = mixCol(P.sea, P.seaLight, 0.4), PLUM_MID = mixCol(P.plum, P.plumLight, 0.42);
+const SEA_MID = mixCol(P.sea, P.seaLight, 0.26), PLUM_MID = mixCol(P.plum, P.plumLight, 0.3);
 const CREAM_LOW = mixCol(P.cream, P.sand, 0.55), COPPER_LOW = mixCol(P.copper, P.coralDark, 0.6);
 const VERD_LOW = mixCol(P.verdigris, P.seaDark, 0.45), STONE_MID = mixCol(P.stone, P.stoneLight, 0.45);
 
@@ -26,19 +26,20 @@ const glowTex = (w, h, draw) => ({
 // Alpha 0.5 in the target means "no outline here" (see render.js).
 const SOFT = { transparent: true, blending: THREE.NoBlending, opacity: 0.5, alphaTest: 0.25 };
 
-function shingles(dark, base, midC, light, lit, mid, rowH = 6) {
-  return tex(32, rowH * 4, (px, w, h) => {
-    px(0, 0, base, w, h);
-    for (let r = 0; r < 4; r++) for (let c = -1; c < 4; c++) {
-      const x = c * 8 + (r % 2) * 4, y = r * rowH, id = r * 4 + ((c + 4) % 4);
-      const put = (dx, dy, col, pw = 1, ph = 1) => {
-        for (let i = 0; i < pw; i++) { const X = x + dx + i; if (X >= 0 && X < 32) px(X, y + dy, col, 1, ph); }
-      };
-      if (mid.includes(id)) put(1, 0, midC, 7, rowH - 1);
-      if (lit.includes(id)) { put(2, 1, light, 5, 1); put(2, 2, light, 1, 1); put(6, 2, light, 1, 1); }
-      put(0, 1, dark, 1, rowH - 1);
-      put(1, rowH - 1, dark, 7, 1);
-      put(1, rowH - 2, dark); put(7, rowH - 2, dark);
+// Eight by eight shingles. Most stay one flat colour; a few whole shingles shift a tone, and fewer still
+// catch the light on their upper left corner, so the wall reads as a surface before it reads as a pattern.
+function shingles(dark, base, midC, light, seed, rowH = 6) {
+  const gap = mixCol(dark, base, 0.3), low = mixCol(base, dark, 0.3);
+  return tex(64, rowH * 8, (px) => {
+    px(0, 0, base, 64, rowH * 8);
+    for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+      const x = c * 8 + (r % 2) * 4, y = r * rowH, k = hash(c * 3 + seed, r * 5 + seed);
+      const put = (dx, dy, col, pw = 1, ph = 1) => { for (let i = 0; i < pw; i++) px((x + dx + i) % 64, y + dy, col, 1, ph); };
+      if (k < 0.16) put(1, 0, midC, 7, rowH - 1); else if (k > 0.88) put(1, 0, low, 7, rowH - 1);
+      if (k < 0.07) { put(1, 0, light, 4, 1); put(1, 1, light, 1, 1); }
+      put(0, 0, gap, 1, rowH - 1);
+      put(0, rowH - 1, dark, 8, 1);
+      put(0, rowH - 2, dark);
     }
   });
 }
@@ -49,8 +50,8 @@ function makeMaterials() {
   M.glow = { w: 16, h: 16, mat: new THREE.MeshBasicMaterial({ vertexColors: true }) };
   M.softSolid = { w: 16, h: 16, mat: toon({ vertexColors: true, ...SOFT, alphaTest: 0 }) };
 
-  M.sea = shingles(P.seaDark, P.sea, SEA_MID, P.seaLight, [1, 6, 11, 12], [1, 4, 6, 11, 12, 15]);
-  M.plum = shingles(P.plumDark, P.plum, PLUM_MID, P.plumLight, [2, 5, 11], [2, 5, 7, 11, 12], 7);
+  M.sea = shingles(P.seaDark, P.sea, SEA_MID, P.seaLight, 3);
+  M.plum = shingles(P.plumDark, P.plum, PLUM_MID, P.plumLight, 11, 7);
 
   M.inner = tex(32, 80, (px) => {
     px(0, 0, P.mint, 32, 80);
@@ -67,6 +68,7 @@ function makeMaterials() {
     }
     px(0, 58, P.sand, 32, 1); px(0, 59, P.woodLight, 32, 1); px(0, 60, P.woodDark, 32, 1); px(0, 72, P.wood, 32, 1);
   });
+  Object.assign(M.inner.mat, { emissive: new THREE.Color('#5a4a36'), emissiveMap: M.inner.mat.map }); // lamplit even on the shaded side
 
   M.stone = tex(32, 16, (px) => {
     px(0, 0, P.stone, 32, 16);
@@ -78,26 +80,34 @@ function makeMaterials() {
     px(0, 0, P.stoneDark, 32, 1); px(0, 8, P.stoneDark, 32, 1);
   });
 
-  M.rock = tex(64, 64, (px) => {
-    px(0, 0, P.stone, 64, 64);
-    const bands = [[0, 5, STONE_MID], [9, 3, P.stoneLight], [16, 7, P.stone], [27, 4, STONE_MID], [36, 3, P.lilac], [40, 5, P.stone], [50, 5, STONE_MID], [58, 2, P.stoneLight]];
-    for (const [y, h, c] of bands) for (let x = 0; x < 64; x++) {
-      const w = round(1.6 * sin(x / 64 * TAU * 2 + y) + 1.1 * sin(x / 64 * TAU * 5 + y * 2));
-      px(x, (y + w + 64) % 64, c === P.lilac ? mixCol(P.stoneLight, P.lilac, 0.5) : c, 1, h);
-      if ((x >> 1) % 5 !== 0) px(x, (y + h + w + 64) % 64, P.stoneDark);
-    }
-    for (const [x, y, n, s] of [[6, 4, 14, 1], [22, 20, 16, -1], [41, 2, 12, 1], [52, 30, 18, -1], [14, 42, 14, 1], [35, 46, 12, -1]]) {
-      for (let i = 0; i < n; i++) px(x + s * floor(i / 3), (y + i) % 64, P.stoneDark, 1 + (i % 4 === 0), 1);
-    }
+  // Broken ledges: each slab has a lit top edge, a flat face and a shaded foot, no loose grain.
+  M.rock = tex(96, 64, (px) => {
+    const crack = P.stoneDark, faceA = P.stone, faceB = mixCol(P.stone, P.stoneDark, 0.24), faceC = mixCol(P.stone, P.stoneLight, 0.2);
+    let y = 0;
+    [14, 18, 13, 19].forEach((h, r) => {
+      let x = floor(hash(r, 60) * 20); const end = x + 96;
+      while (x < end) {
+        let w = 18 + floor(hash(x, r + 61) * 20); if (end - x - w < 15) w = end - x;
+        const face = [faceA, faceB, faceA, faceC][floor(hash(x, r + 62) * 4)], drop = floor(hash(x, r + 63) * 3), step = 3 + floor(hash(x, r + 64) * (w - 7));
+        for (let i = 0; i < w; i++) {
+          const X = (x + i) % 96, top = i > step ? 1 : 0, foot = h - 2 - (i < 4 + drop ? 1 : 0);
+          px(X, y, crack, 1, h); if (i === w - 1) continue;
+          px(X, y + 1 + top, face, 1, h - 1 - top);
+          px(X, y + 1 + top, i < w - 4 ? P.stoneLight : STONE_MID);
+          px(X, y + foot - 1, mixCol(face, P.stoneDark, 0.45), 1, h - foot + 1);
+        }
+        if (w > 18) for (let i = 0; i < 4; i++) px((x + step + (i >> 1)) % 96, y + 3 + i, P.stoneDark); // one crack per big slab
+        x += w;
+      }
+      y += h;
+    });
   });
 
   M.soil = tex(32, 32, (px) => {
+    const lowSoil = mixCol(P.wood, P.woodDark, 0.5);
     px(0, 0, P.wood, 32, 32);
-    for (let i = 0; i < 26; i++) {
-      const x = floor(hash(i, 1) * 30), y = floor(hash(i, 2) * 31);
-      px(x, y, i % 3 ? P.woodDark : P.woodLight, 2 + (i % 3), 1);
-    }
-    for (const [x, y] of [[4, 6], [20, 12], [11, 22], [27, 26]]) { px(x, y, P.stone, 3, 2); px(x, y, P.stoneLight, 2, 1); }
+    for (const [x, y, w] of [[1, 3, 8], [16, 6, 10], [6, 12, 7], [22, 15, 8], [2, 20, 9], [17, 23, 7], [8, 28, 9], [25, 30, 6]]) for (let i = 0; i < w; i++) px((x + i) % 32, y + (i > w / 2), lowSoil, 1, 2);
+    for (const [x, y] of [[4, 7], [20, 11], [11, 23], [26, 26]]) { px(x, y, P.stoneDark, 4, 3); px(x, y, P.stone, 4, 2); px(x, y, P.stoneLight, 3, 1); }
   });
 
   M.lip = tex(32, 9, (px) => { // meadow edge spilling over the soil
@@ -112,7 +122,7 @@ function makeMaterials() {
       const y = r * 8;
       px(0, y, P.sand, 32, 1); px(0, y + 7, P.wood, 32, 1);
       const j = [7, 23, 14, 29][r]; px(j, y + 1, P.wood, 1, 6);
-      px((j + 5) % 28, y + 3, P.wood, 4, 1); px((j + 17) % 26, y + 5, P.wood, 5, 1); px((j + 2) % 32, y + 2, P.woodDark);
+      px((j + 5) % 26, y + 3, mixCol(P.wood, P.woodLight, 0.45), 6, 1); px((j + 17) % 25, y + 5, mixCol(P.wood, P.woodLight, 0.45), 7, 1);
     }
   });
   M.bark = tex(16, 16, (px) => {
@@ -121,14 +131,10 @@ function makeMaterials() {
     for (const [x, y, h] of [[2, 3, 5], [8, 2, 4], [11, 9, 5], [14, 4, 4]]) px(x, y, P.woodLight, 1, h);
   });
 
+  // The inside of the tree crown: dark, with a few leaf clusters; the lit clumps are sprites on top.
   M.leaves = tex(32, 32, (px) => {
-    px(0, 0, P.leaf, 32, 32);
-    const clump = (x, y, a, b) => {
-      for (const [dx, dy, w] of [[1, 0, 3], [0, 1, 5], [0, 2, 4], [1, 3, 2]]) for (let i = 0; i < w; i++) px((x + dx + i) % 32, (y + dy) % 32, a);
-      px((x + 1) % 32, y % 32, b, 2, 1); px(x % 32, (y + 1) % 32, b);
-    };
-    for (const [x, y] of [[2, 3], [13, 1], [24, 5], [7, 12], [19, 13], [29, 17], [3, 22], [14, 23], [23, 26], [9, 29]]) clump(x + 1, y + 3, P.leafDark, LEAF_LOW);
-    for (const [x, y] of [[2, 3], [13, 1], [24, 5], [7, 12], [19, 13], [29, 17], [3, 22], [14, 23], [23, 26], [9, 29]]) clump(x, y, LEAF_MID, P.leafLight);
+    px(0, 0, LEAF_LOW, 32, 32);
+    for (const [x, y] of [[2, 3], [18, 1], [10, 10], [26, 12], [3, 19], [17, 20], [27, 27], [9, 28]]) { px(x, y, P.leaf, 4, 1); px(x - 1, y + 1, P.leaf, 5, 2); px(x, y + 3, P.leafDark, 4, 1); px(x + 4, y + 1, P.leafDark, 1, 2); }
   });
 
   // Window glass: warm from outside, cool sky from inside.
@@ -139,6 +145,10 @@ function makeMaterials() {
     px(5, 0, P.sand, 1, 12); px(18, 0, P.sand, 1, 12); px(2, 12, P.sand, 1, 6); px(21, 12, P.sand, 1, 6);
     px(9, 18, P.coral, 4, 6); px(8, 17, P.coralDark, 6, 1); px(10, 12, P.leaf, 2, 5); px(8, 13, P.leaf, 2, 2); px(12, 11, P.leaf, 3, 2);
   });
+  M.paneSmall = glowTex(16, 14, (px) => { // the low upper windows, painted at their own size
+    px(0, 0, P.mustardLight, 16, 14); px(0, 0, P.glow, 16, 7);
+    for (const x of [0, 12]) { px(x, 0, P.cream, 4, 9); px(x === 0 ? 0 : 14, 9, P.cream, 2, 3); } px(3, 0, P.sand, 1, 9); px(12, 0, P.sand, 1, 9);
+  });
   M.paneIn = glowTex(24, 24, (px) => {
     px(0, 0, P.lilac, 24, 24); px(0, 9, '#d6dcf0', 24, 15); px(0, 17, P.mint, 24, 7);
     px(3, 12, P.white, 9, 3); px(5, 10, P.white, 5, 2); px(14, 15, P.white, 8, 2); px(16, 14, P.white, 4, 1);
@@ -147,7 +157,11 @@ function makeMaterials() {
 
   M.tower = tex(160, 112, (px) => { // 6.8 units tall, wrapped once round
     px(0, 0, P.cream, 160, 112);
-    for (let y = 5; y < 96; y += 5) { px(0, y, CREAM_LOW, 160, 1); for (let i = 0; i < 6; i++) px(floor(hash(y, i) * 150), y - 2, CREAM_LOW, 3 + (i % 4), 1); }
+    const bare = mixCol(P.cream, P.sand, 0.4);
+    for (let i = 0; i < 22; i++) { // limewash worn through to little groups of bricks
+      const x = floor(hash(i, 70) * 148), y = 6 + floor(hash(i, 71) * 80);
+      px(x, y, bare, 7, 3); px(x + 8, y, bare, 4, 3); if (i % 2) px(x + 3, y + 4, bare, 7, 3); px(x, y + 3, CREAM_LOW, 7, 1); px(x + 8, y + 3, CREAM_LOW, 4, 1);
+    }
     for (const y of [24, 60]) { // painted belts
       px(0, y, P.coral, 160, 8); px(0, y, P.coralLight, 160, 1); px(0, y + 7, P.coralDark, 160, 1);
       for (let x = 0; x < 160; x += 8) { px(x + 3, y + 2, P.mustardLight, 2, 4); px(x + 2, y + 3, P.mustardLight, 4, 2); }
@@ -201,6 +215,7 @@ const INKS = {
   d: P.leafDark, l: P.leaf, h: LEAF_MID, L: P.leafLight, c: P.coral, C: P.coralLight, r: P.coralDark, m: P.mustard, M: P.mustardLight,
   w: P.white, k: P.cream, p: P.plumLight, P: P.plum, u: P.lilac, b: P.woodDark, B: P.wood, s: P.woodLight, S: P.sand, t: P.sea, T: P.seaLight, i: P.ink, o: P.mustardLight,
 };
+// The first set is small, for pots and window boxes. SPRITES_BIG has the same names redrawn for the garden.
 const flower = (a, b) => ['..xX.......', '.xXXX..xX..', '.XooX.xXXX.', '..XX..XooX.', '...l...XX..', '.L.l.L..l..', '.ll.lh.ll..', '..lldl.l...', '...dldd....']
   .map((r) => r.replace(/X/g, a).replace(/x/g, b));
 const SPRITES = {
@@ -219,16 +234,80 @@ const SPRITES = {
   lamb: ['.uu.uu...', 'uuPuuPu..', '.uu.uuu..', '..l..l...', 'Lhl.hlh..', 'hlldlllh.', '.dlldld..'],
 };
 
+const bigFlower = (a, b) => ['...xX..........', '..xXXX.........', '.xXooXX...xX...', '.XXooXX..xXXX..', '..XXXX..xXooXX.', '...XX...XXooXX.', '....l....XXXX..', '....l.....XX...', '.L..l.L...l....', '.hL.lLl..Ll.L..', '..hl.l..hl.lL..', '..dl.lhl.lll...', '...ddldlddd....']
+  .map((r) => r.replace(/X/g, a).replace(/x/g, b));
+
+// Leaf clump from puffs [x, y, r], back to front. Each puff is lit from the upper left in flat bands,
+// with a scalloped edge, so clumps overlap like layers of card.
+function clump(w, h, puffs, dots = []) {
+  const g = Array.from({ length: h }, () => Array(w).fill('.'));
+  for (const [cx, cy, R] of puffs) for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const dx = x - cx, dy = (y - cy) * 1.1, d = hypot(dx, dy), a = Math.atan2(dy, dx);
+    const edge = R - 0.55 + 0.6 * cos(a * round(R * 1.7) + cx);
+    if (d > edge) continue;
+    const k = (dx * 0.5 + dy * 0.95) / R + 0.13 * sin(x * 1.9 + cy) * cos(y * 1.6 + cx);
+    g[y][x] = k < -0.62 ? 'L' : k < -0.16 ? 'h' : k < 0.42 ? 'l' : 'd';
+  }
+  for (const [x, y, c, hi] of dots) { for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1]]) if (g[y + j]?.[x + i] !== undefined) g[y + j][x + i] = c; g[y][x] = hi; }
+  return g.map((r) => r.join(''));
+}
+const BUSH = [[5, 9, 4.6], [14, 9, 4.8], [9.5, 6, 5.4], [3.5, 11.5, 3.2], [11, 11, 4], [16.5, 11.5, 3]];
+
+// Ivy: two or three strands of overlapping leaves, broad at the top and tapering to single leaves.
+function ivy(h, seed) {
+  const g = Array.from({ length: h }, () => Array(17).fill('.')), set = (x, y, c) => { if (g[y] && x >= 0 && x < 17) g[y][x] = c; };
+  const leaf = (x, y, dark) => ['.hh.', 'Lhll', 'hlld', '.ld.'].forEach((row, j) => [...row].forEach((c, i) => { if (c !== '.') set(x + i, y + j, dark ? (c === 'L' ? 'h' : c === 'h' ? 'l' : 'd') : c); }));
+  for (const [x0, len, dark] of [[9, 0.62, 1], [2, 0.5, 1], [6, 1, 0]]) {
+    const n = floor(h * len);
+    for (let y = 0; y < n; y++) set(x0 + 2 + round(1.2 * sin(y * 0.2 + seed)), y, 'd');
+    for (let y = n - 4, k = 0; y >= 0; y -= 3, k++) leaf(x0 + round(1.2 * sin(y * 0.2 + seed)) + (y < n * 0.75 ? (k % 2 ? 2 : -2) : 0), y, dark);
+  }
+  return g.map((r) => r.join(''));
+}
+// A hanging root: one unbroken stem that wanders and tapers, with a forking rootlet.
+function strand(h, seed) {
+  const g = Array.from({ length: h }, () => Array(12).fill('.')), set = (x, y, c) => { if (g[y] && x >= 0 && x < 12) g[y][x] = c; };
+  let X = 5;
+  for (let y = 0; y < h; y++) {
+    X = min(8, max(3, round(5.5 + 1.8 * sin(y * 0.22 + seed) + 0.8 * sin(y * 0.09 + seed * 3)))); const left = h - y;
+    set(X, y, 'B'); if (left > h * 0.35) set(X + 1, y, 'b');
+    const f = y - floor(h * 0.3); if (f >= 0 && f < h * 0.4) set(X - 1 - min(2, f >> 2), y, 'b');
+  }
+  return g.map((r) => r.join(''));
+}
+function beanPole() {
+  const g = Array.from({ length: 31 }, () => Array(13).fill('.'));
+  for (let y = 30; y > 0; y--) { const x = 6 + round(1.7 * sin(y * 0.55)); g[y][x] = y % 3 ? 'l' : 'd'; }
+  for (const [x, y, s] of [[4, 2, 1], [7, 5, 0], [2, 8, 1], [8, 11, 0], [3, 14, 1], [8, 17, 0], [2, 20, 1], [8, 23, 0], [3, 26, 1]]) ['.LL', 'Lhh', 'hhl', '.ld'].forEach((r, j) => [...r].forEach((c, i) => { if (c !== '.') g[y + j][x + (s ? 2 - i : i)] = c; }));
+  for (const [x, y] of [[8, 3], [4, 11], [9, 15], [5, 23]]) { g[y][x] = 'C'; g[y][x + 1] = 'c'; g[y + 1][x] = 'c'; g[y + 1][x + 1] = 'r'; }
+  return g.map((r) => r.join(''));
+}
+const SPRITES_BIG = {
+  tuft: ['......L......', '..L...h...L..', '..h..Lh..Lh..', 'L.hL.hl..hl.L', 'h..h.hl.Lhl.h', 'hl.hllh.hl.hl', '.l..llh.lll.l', '.ll.dll.ll.ll', '..lldlldldll.', '...ddddddd...'],
+  blade: ['...L...', '.L.h..L', '.h.h.Lh', '.hlh.hl', '..ll.l.', '..dlll.', '...dd..'],
+  red: bigFlower('c', 'C'), gold: bigFlower('m', 'M').map((r) => r.replace(/o/g, 'B')), white: bigFlower('k', 'w').map((r) => r.replace(/o/g, 'm')), lilac: bigFlower('p', 'u'),
+  shroom: ['...cccc....', '..cCwccc...', '.cCwwccwc..', '.cccccwwc..', '.rcccccr...', '...kkS.ccc.', '...kkScCwcc', '...kkS.rkr.', '....kS..kS.'],
+  lamb: ['..uu...uu....', '.uuPu.uuPu.uu', '.uPPuuuPPuuPu', '..uu.huu.l.uu', '..l..l...l.l.', '.Lhl.hLl.hll.', 'Lhlllhlhlhlhl', 'hlddllldllldl', '.ddd.ddd.ddd.'],
+  reed: ['...bb..........', '...bB..........', '...bB.....bb...', '...bB.....bB...', '...bB.....bB...', '....l.....bB...', '....l..L..bB...', '....l..h...l...', '.L..l..h...l.L.', '.h..l..h...l.h.', '.h..lL.h.L.l.h.', '.hl.lh.l.h.lhl.', '..l.lh.l.hllhl.', '..l.ll.l.llllh.', '..ldll.llldll..', '..ldlldlldlld..', '...dddldldddd..'],
+  bush: clump(20, 15, BUSH), berry: clump(20, 15, BUSH, [[5, 7, 'c', 'C'], [11, 4, 'c', 'C'], [14, 8, 'c', 'C'], [8, 10, 'c', 'C']]),
+  crown: clump(30, 22, [[8, 14, 7], [22, 14, 7.2], [15, 9, 8.4], [5, 17, 4.5], [25, 17, 4.6], [15, 16, 6.2]]),
+  crownB: clump(24, 18, [[7, 11, 6.2], [17, 11, 6.4], [12, 7, 6.6], [12, 13, 5]]),
+  bean: beanPole(),
+  vine: ivy(30, 1), vineB: ivy(44, 2.6), vineC: ivy(20, 4.4),
+  root: strand(24, 0.6), rootB: strand(34, 3.1), rootC: strand(16, 5.2),
+};
+
 function makeAtlas() {
-  const W = 128; let x = 1, y = 1, rowH = 0; const at = {};
-  for (const [k, rows] of Object.entries(SPRITES)) {
+  const all = { ...SPRITES }; for (const k in SPRITES_BIG) all[`${k}+`] = SPRITES_BIG[k];
+  const W = 256; let x = 1, y = 1, rowH = 0; const at = {};
+  for (const [k, rows] of Object.entries(all)) {
     const w = max(...rows.map((r) => r.length)), h = rows.length;
     if (x + w + 1 > W) { x = 1; y += rowH + 2; rowH = 0; }
     at[k] = { x, y, w, h }; x += w + 2; rowH = max(rowH, h);
   }
-  const H = 64;
+  const H = 128;
   const sheet = tex(W, H, (px) => {
-    for (const [k, rows] of Object.entries(SPRITES)) rows.forEach((row, j) => [...row].forEach((ch, i) => { if (INKS[ch]) px(at[k].x + i, at[k].y + j, INKS[ch]); }));
+    for (const [k, rows] of Object.entries(all)) rows.forEach((row, j) => [...row].forEach((ch, i) => { if (INKS[ch]) px(at[k].x + i, at[k].y + j, INKS[ch]); }));
   }, SOFT);
   sheet.noShadow = true;
   for (const r of Object.values(at)) r.uv = [r.x / W, 1 - (r.y + r.h) / H, (r.x + r.w) / W, 1 - r.y / H];
@@ -238,6 +317,8 @@ function makeAtlas() {
 // ------------------------------------------------------------------ geometry builder
 
 const M = makeMaterials();
+// World size of one pixel on an upright card that faces the camera (see UNIT in render.js).
+const PX_W = 1 / (TEXELS * Math.SQRT2), PX_H = PX_W / cos(PI / 6);
 const ATLAS = makeAtlas();
 const colourCache = new Map();
 const WHITE = new THREE.Color(1, 1, 1);
@@ -311,12 +392,13 @@ class Builder {
     return this.with(m, () => this.box(-t / 2, -len / 2, -t / 2, t, len, t, mat));
   }
   // Plant sprite on the two diagonals, so one of them squarely faces the camera at every rest angle.
-  sprite(name, x, y, z, k = 1) {
-    const s = ATLAS.at[name], w = (s.w / TEXELS / 2) * k * Math.SQRT1_2, h = (s.h / TEXELS) * k, [u0, v0, u1, v1] = s.uv, up = V(0, 1, 0);
-    const uv = [u0, v0, u1, v0, u1, v1, u0, v1];
+  // One texel is exactly one pixel there: k only picks the small drawing or the big one, it never stretches.
+  sprite(name, x, y, z, k = 1, tint = null) {
+    const s = (k > 0.8 && ATLAS.at[`${name}+`]) || ATLAS.at[name], w = s.w * PX_W / 2 * Math.SQRT1_2, h = s.h * PX_H, [u0, v0, u1, v1] = s.uv, up = V(0, 1, 0);
+    const uv = [u0, v0, u1, v0, u1, v1, u0, v1], mat = tint ? [ATLAS.sheet, tint] : ATLAS.sheet;
     for (const [dx, dz] of [[1, -1], [-1, 1], [1, 1], [-1, -1]]) {
       const X = dx * w, Z = dz * w;
-      this.quad(V(x - X, y, z - Z), V(x + X, y, z + Z), V(x + X, y + h, z + Z), V(x - X, y + h, z - Z), ATLAS.sheet, uv, up);
+      this.quad(V(x - X, y, z - Z), V(x + X, y, z + Z), V(x + X, y + h, z + Z), V(x - X, y + h, z - Z), mat, uv, up);
     }
     return this;
   }
@@ -374,23 +456,23 @@ function meadow() {
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
       const x = (i + 0.5) / 16 - 10, z = (j + 0.5) / 16 - 10, r = hypot(x, z);
       if (r > 9.9) continue;
-      const ck = (i + j) & 1, ck2 = ((i >> 1) + (j >> 1)) & 1;
+      // Edges wander in chunks a few texels wide: clusters, not dither.
+      const jag = (hash(i >> 2, j >> 2) - 0.5) * 0.16 + (hash(i >> 1, (j >> 1) + 90) - 0.5) * 0.07;
       let tone = 0;
       for (const [cx, cz, rx, rz, s] of patches) {
-        const d = hypot((x - cx) / rx, (z - cz) / rz) + 0.09 * sin(x * 5 + cz) + 0.09 * sin(z * 6 + cx);
-        if (d < 0.78 || (d < 1 && ck2)) tone = s;
+        const d = hypot((x - cx) / rx, (z - cz) / rz) + 0.09 * sin(x * 5 + cz) + 0.09 * sin(z * 6 + cx) + jag;
+        if (d < 0.92) tone = s;
       }
-      const edge = rimAt(Math.atan2(z, x)) - r;
-      if (edge < 0.32 || (edge < 0.6 && ck2)) tone = 1;
-      // Soft contact shade round the walls.
+      if (rimAt(Math.atan2(z, x)) - r + jag < 0.42) tone = 1;
+      // Worn, shaded grass round the walls.
       const hx = max(abs(x) - 4.2, 0), hz = max(abs(z) - 3.2, 0), hd = min(hypot(hx, hz), hypot(x - L.tower.x, z - L.tower.z) - L.tower.r);
-      if (hd < 0.22 || (hd < 0.42 && ck)) tone = -2;
+      if (hd + jag < 0.3) tone = -2;
       let col = tone === 1 ? LEAF_MID : tone === -1 ? LEAF_LOW : tone === -2 ? P.leafDark : P.leaf;
 
       const pd = pathDist(x, z) + 0.07 * sin(x * 7 + z * 3) + 0.05 * sin(z * 11);
-      if (pd < 0.6) col = pd > 0.52 ? P.leafDark : pd > 0.44 ? P.woodLight : (hash(i >> 1, j >> 1) > 0.9 ? P.cream : hash(i >> 1, (j >> 1) + 50) > 0.86 ? P.woodLight : P.sand);
+      if (pd < 0.6) col = pd > 0.52 ? P.leafDark : pd > 0.44 ? P.woodLight : (hash(i >> 2, j >> 2) > 0.93 && (i & 3) < 3 && (j & 3) < 2 ? P.woodLight : P.sand);
       const pond = hypot((x - POND.x), (z - POND.z) * 1.12) - POND.r;
-      if (pond < 0.36) col = pond > 0.28 ? P.leafDark : ck2 ? P.sand : P.woodLight;
+      if (pond < 0.36) col = pond > 0.28 ? P.leafDark : pond > 0.12 ? P.sand : P.woodLight;
       px(i, j, col);
     }
     // Grass strokes and clover, placed on a jittered lattice and kept off the path.
@@ -399,10 +481,10 @@ function meadow() {
       const x = i / 16 - 10, z = j / 16 - 10;
       if (hypot(x, z) > 8.9 || pathDist(x, z) < 0.85 || hypot(x - POND.x, z - POND.z) < 1.9) continue;
       const k = hash(gx + 3, gy + 5);
-      if (k < 0.5) { px(i, j, P.leafLight, 1, 2); px(i + 1, j + 1, LEAF_LOW, 1, 2); px(i + 2, j, P.leafLight, 1, 2); }
-      else if (k < 0.78) { px(i, j, LEAF_LOW, 3, 1); px(i + 1, j + 1, P.leafDark, 2, 1); }
-      else if (k < 0.88) { px(i, j, P.cream, 2, 2); px(i + 1, j + 1, P.mustardLight); }
-      else if (k < 0.93) px(i, j, P.coralLight, 2, 2);
+      if (k < 0.3) { px(i, j, LEAF_MID, 2, 3); px(i + 2, j + 1, LEAF_LOW, 1, 3); px(i + 4, j - 1, LEAF_MID, 2, 3); px(i + 6, j, LEAF_LOW, 1, 3); }
+      else if (k < 0.55) { px(i, j, LEAF_LOW, 4, 2); px(i + 1, j + 2, LEAF_LOW, 4, 1); }
+      else if (k < 0.62) { px(i, j, P.cream, 2, 2); px(i + 1, j + 1, P.mustardLight); }
+      else if (k < 0.65) px(i, j, P.coralLight, 2, 2);
     }
     // Stepping stones round the house.
     SIDE_STONES.forEach(([x, z], n) => {
@@ -425,7 +507,9 @@ function buildIsland(b) {
     for (let i = 0; i < RIM_N; i++) {
       const j = (i + 1) % RIM_N, ya = yb + wob * (hash(i, 31) - 0.5), yc = yb + wob * (hash(j, 31) - 0.5);
       const w = hypot(top[j][0] - top[i][0], top[j][1] - top[i][1]);
-      const su = TEXELS / mat.w, sv = TEXELS / mat.h;
+      // The undercut rock is seen at a slant, so its texture is laid out in the height it has on screen.
+      const slope = mat === M.rock ? max(0.3, 1 - 0.577 * (hypot(...top[i]) - hypot(...bot[i])) / (yt - yb)) * 1.22 : 1;
+      const su = TEXELS * (mat === M.rock ? Math.SQRT2 : 1) / mat.w, sv = TEXELS * slope / mat.h;
       b.quad(V(top[j][0], yt, top[j][1]), V(top[i][0], yt, top[i][1]), V(bot[i][0], ya, bot[i][1]), V(bot[j][0], yc, bot[j][1]), mat,
         [(run + w) * su, 0, run * su, 0, run * su, -(yt - ya) * sv, (run + w) * su, -(yt - yc) * sv]);
       run += w;
@@ -455,13 +539,14 @@ function buildIsland(b) {
     b.geo(g, M.rock, x, (y0 + y1) / 2, z, 0, x, 0, 2, (y0 - y1) / 4);
   }
   // Vines and roots over the edge.
-  const hang = (name, angle, y, k = 1, inset = 0) => {
-    const s = ATLAS.at[name], w = (s.w / 16) * k / 2, h = (s.h / 16) * k, [cx, cz] = rimPoint(angle, inset - 0.06), tx = -sin(angle), tz = cos(angle);
+  const hang = (name, angle, y, inset = 0) => {
+    const s = ATLAS.at[name], w = s.w * PX_W / 2 * 1.2, h = s.h * PX_H, [cx, cz] = rimPoint(angle, inset - 0.06), tx = -sin(angle), tz = cos(angle);
     const [u0, v0, u1, v1] = s.uv;
     b.quad(V(cx + tx * w, y - h, cz + tz * w), V(cx - tx * w, y - h, cz - tz * w), V(cx - tx * w, y, cz - tz * w), V(cx + tx * w, y, cz + tz * w), ATLAS.sheet, [u0, v0, u1, v0, u1, v1, u0, v1], V(cos(angle), 0.6, sin(angle)).normalize());
   };
-  for (let i = 0; i < 34; i++) hang('vine', i / 34 * TAU + hash(i, 3) * 0.16, -0.12, 0.8 + hash(i, 4) * 0.9);
-  for (let i = 0; i < 26; i++) hang('root', i / 26 * TAU + hash(i, 5) * 0.2, -1.0, 1.0 + hash(i, 6) * 1.1, 0.55);
+  // In groups with bare rock between them, rather than an even fringe.
+  for (let i = 0; i < 34; i++) if (i % 7 < 5) hang(['vine+', 'vineB+', 'vineC+', 'vineB+'][(i * 5) % 4], i / 34 * TAU + hash(i, 3) * 0.12, -0.1);
+  for (let i = 0; i < 24; i++) if (i % 5 > 1) hang(['root+', 'rootB+', 'rootC+'][i % 3], i / 24 * TAU + hash(i, 5) * 0.2, -1.0, 0.55);
 
   // Water.
   const n = 20;
@@ -547,9 +632,13 @@ function buildProps(B, colliders) {
     for (const a of [0.4, 2.3, 4.4]) b.beam(V(cos(a) * 0.5, 0.02, sin(a) * 0.5), V(0, 0.4, 0), 0.16, P.wood);
     b.beam(V(0, 1.4, 0), V(0.75, 2.3, 0.3), 0.15, M.bark); b.beam(V(0, 1.5, 0), V(-0.6, 2.4, 0.4), 0.14, M.bark); b.beam(V(0, 1.5, 0), V(0.1, 2.5, -0.7), 0.14, M.bark);
     const blobs = [[0, 3.1, 0, 1.15], [0.95, 2.65, 0.45, 0.8], [-0.9, 2.7, 0.5, 0.78], [0.15, 2.6, -0.95, 0.82], [0.2, 2.45, 0.95, 0.66], [-0.75, 3.3, -0.45, 0.7], [0.55, 3.65, -0.1, 0.72]];
+    // Three layers of clumps: cool and dark low down, full green in the middle, warm on top.
     for (const [x, y, z, r] of blobs) {
-      b.ball(x, y, z, r, M.leaves, 0.85, 3);
-      for (let i = 0; i < 9; i++) { const a = i / 9 * TAU + r * 9, e = 0.25 + hash(i, r) * 0.5; b.sprite('bush', x + cos(a) * r * cos(e), y + sin(e) * r * 0.8 - 0.25, z + sin(a) * r * cos(e), 0.8); }
+      b.ball(x, y, z, r * 0.94, M.leaves, 0.85, 3);
+      for (let i = 0; i < 6; i++) {
+        const a = i / 6 * TAU + r * 9, e = 0.15 + (i % 2) * 0.6, cy = y + sin(e) * r * 0.72 - 0.45, up = (cy - 1.9) / 1.7;
+        b.sprite(r > 0.75 && i % 3 ? 'crown' : 'crownB', x + cos(a) * r * 0.86 * cos(e), cy, z + sin(a) * r * 0.86 * cos(e), 1, up < 0.22 ? '#8fa2b4' : up < 0.55 ? '#c9d6c8' : null);
+      }
     }
     for (const [x, y, z] of [[1.4, 2.4, 1.0], [0.5, 2.3, 1.55], [-0.6, 2.35, 1.2], [1.65, 2.8, 0.1], [-1.55, 2.6, 0.9], [0.8, 3.4, 0.8], [-0.3, 3.2, 1.15], [0.8, 2.4, -1.35], [-0.5, 2.5, -1.6], [-1.4, 3.1, -0.8], [1.2, 3.5, -0.6], [-1.7, 2.7, 0.1]]) { b.ball(x, y, z, 0.13, P.coral); b.box(x - 0.02, y + 0.1, z - 0.02, 0.04, 0.09, 0.04, P.woodDark); }
     for (const [x, z] of [[0.9, 0.9], [-0.3, 1.2], [1.2, -0.3]]) b.ball(x, 0.1, z, 0.11, P.coral);
@@ -636,7 +725,7 @@ function buildProps(B, colliders) {
   for (const [k, list] of Object.entries(beds)) for (const [x, z] of list) b.sprite(k, x, 0, z, k === 'bush' || k === 'berry' ? 1.15 : 1);
   const clear = (x, z) => pathDist(x, z) > 0.75 && hypot(x - POND.x, z - POND.z) > 1.75 && !(abs(x) < 4.4 && abs(z) < 3.4) && hypot(x - L.tower.x, z - L.tower.z) > 1.75
     && !(x > x0 - 0.3 && x < x1 + 0.3 && z > z0 - 0.3 && z < z1 + 0.3) && !(abs(x) < 1.9 && z > 3 && z < 5.2) && hypot(x - L.spawn.x, z - L.spawn.z) > 0.5 && hypot(x + 4.45, z - 6.1) > 0.95;
-  for (let i = 0; i < 260; i++) {
+  for (let i = 0; i < 170; i++) {
     const a = hash(i, 41) * TAU, r = Math.sqrt(hash(i, 42)) * (rimAt(a) - 0.25), x = cos(a) * r, z = sin(a) * r;
     if (clear(x, z)) b.sprite(i % 11 === 0 ? 'white' : i % 17 === 0 ? 'gold' : i % 3 ? 'blade' : 'tuft', x, 0, z, 0.9);
   }
@@ -679,7 +768,7 @@ function windowUnit(b, u0, u1, y0, y1, { shutters = false, flowers = null } = {}
   b.box(u0 - f - 0.06, y0 - 0.1, -0.12, w + 2 * f + 0.12, 0.1, T + 0.28, P.white);
   b.box(u0 - f - 0.04, y1 + f, T, w + 2 * f + 0.08, 0.07, 0.14, P.coral);
   const uv = [0, 0, 1, 0, 1, 1, 0, 1], z = 0.1;
-  b.quad(V(u0, y0, z), V(u1, y0, z), V(u1, y1, z), V(u0, y1, z), M.paneOut, uv);
+  b.quad(V(u0, y0, z), V(u1, y0, z), V(u1, y1, z), V(u0, y1, z), w < 1.2 ? M.paneSmall : M.paneOut, uv);
   b.quad(V(u1, y0, z - 0.01), V(u0, y0, z - 0.01), V(u0, y1, z - 0.01), V(u1, y1, z - 0.01), M.paneIn, uv);
   b.box((u0 + u1) / 2 - 0.035, y0, 0.05, 0.07, h, 0.1, P.cream); b.box(u0, y0 + h * 0.55, 0.05, w, 0.07, 0.1, P.cream);
   if (shutters) for (const x of [u0 - f - 0.5, u1 + f + 0.04]) {
@@ -708,7 +797,7 @@ function buildRoof(b) {
   for (let i = 0; i < 4; i++) {
     const [za, ya] = PROFILE[i], [zb, yb] = PROFILE[i + 1], len = hypot(zb - za, yb - ya), ny = (za - zb) / len, nz = (yb - ya) / len;
     const o = (z, y) => [z - nz * th, y - ny * th], [zc, yc] = o(za, ya), [zd, yd] = o(zb, yb), up = i < 2;
-    const v = up ? [0, len] : [len, 0], su = TEXELS / 32, sv = TEXELS / 28;
+    const v = up ? [0, len] : [len, 0], su = TEXELS / M.plum.w, sv = TEXELS / M.plum.h;
     b.quad(V(x0, ya, za), V(x1, ya, za), V(x1, yb, zb), V(x0, yb, zb), M.plum, up ? [x0 * su, 0, x1 * su, 0, x1 * su, len * sv, x0 * su, len * sv] : [-x0 * su, len * sv, -x1 * su, len * sv, -x1 * su, 0, -x0 * su, 0]);
     b.quad(V(x0, yd, zd), V(x1, yd, zd), V(x1, yc, zc), V(x0, yc, zc), P.woodDark);
     for (const [x, s] of [[x1, 1], [x0, -1]]) { // barge boards
@@ -724,7 +813,7 @@ function buildRoof(b) {
   // Gables.
   for (const side of ['right', 'left']) b.with(wallFrame(WALLS[side].ry, 4), () => {
     const pts = [[-3.2, 5], [3.2, 5], [2.18, 6.3], [0, 7.34], [-2.18, 6.3]];
-    const f = ([u, y]) => [u / 2, y * 16 / 24];
+    const f = ([u, y]) => [u * TEXELS / M.sea.w, y * TEXELS / M.sea.h];
     for (const [i, j, k] of [[0, 1, 2], [0, 2, 4], [4, 2, 3]]) {
       const [A, B, C] = [pts[i], pts[j], pts[k]];
       b.tri(V(A[0], A[1], T), V(B[0], B[1], T), V(C[0], C[1], T), M.sea, [...f(A), ...f(B), ...f(C), ...f(C)]);
@@ -738,18 +827,18 @@ function buildRoof(b) {
   const dormer = (x, s) => b.at(x, 0, 0, () => {
     b.box(-0.62, 5.2, 1.9, 1.24, 1.05, 1.4, M.sea); b.box(-0.68, 5.12, 3.24, 1.36, 0.12, 0.14, P.white);
     b.box(-0.45, 5.3, 3.3, 0.9, 0.85, 0.05, P.cream);
-    b.quad(V(-0.35, 5.36, 3.36), V(0.35, 5.36, 3.36), V(0.35, 6.06, 3.36), V(-0.35, 6.06, 3.36), M.paneOut);
+    b.quad(V(-0.35, 5.36, 3.36), V(0.35, 5.36, 3.36), V(0.35, 6.06, 3.36), V(-0.35, 6.06, 3.36), M.paneSmall);
     b.box(-0.03, 5.36, 3.34, 0.06, 0.7, 0.05, P.cream); b.box(-0.35, 5.7, 3.34, 0.7, 0.06, 0.05, P.cream);
     b.tri(V(-0.62, 6.25, 3.3), V(0.62, 6.25, 3.3), V(0, 6.85, 3.3), P.mustard, null); b.box(-0.09, 6.38, 3.29, 0.18, 0.18, 0.04, P.cream);
     for (const k of [-1, 1]) {
       const a = [V(0, 6.98, 3.5), V(0.82, 6.18, 3.5), V(0.82, 6.18, 1.6), V(0, 6.98, 0.9)];
-      if (k > 0) b.quad(a[0], a[1], a[2], a[3], M.plum, [0, 2, 0, 0, 1, 0, 1.2, 2].map((q) => q * 0.6)); else b.quad(...a.map((v) => V(-v.x, v.y, v.z)).reverse(), M.plum, [1.2, 2, 1, 0, 0, 0, 0, 2].map((q) => q * 0.6));
+      if (k > 0) b.quad(a[0], a[1], a[2], a[3], M.plum, [0, 2, 0, 0, 1, 0, 1.2, 2].map((q) => q * 0.3)); else b.quad(...a.map((v) => V(-v.x, v.y, v.z)).reverse(), M.plum, [1.2, 2, 1, 0, 0, 0, 0, 2].map((q) => q * 0.3));
       b.beam(V(0, 7.0, 3.52), V(k * 0.86, 6.16, 3.52), 0.13, P.cream);
     }
   }, s > 0 ? 0 : PI);
   dormer(-2.35, 1); dormer(2.35, -1);
   // Mended roof: odd-coloured patches and a skylight.
-  const onSlope = (x, z, w, h, mat, lift = 0.04) => { const dz = 0.45 * h, y = roofY; const s = z > 0 ? 1 : -1; const A = V(x - s * w / 2, y(z + s * dz) + lift, z + s * dz + s * lift), B = V(x + s * w / 2, A.y, A.z), C = V(B.x, y(z - s * dz) + lift, z - s * dz + s * lift), D = V(A.x, C.y, C.z); b.quad(A, B, C, D, mat, [0, 0, 1, 0, 1, 1, 0, 1]); };
+  const onSlope = (x, z, w, h, mat, lift = 0.04) => { const dz = 0.45 * h, y = roofY; const s = z > 0 ? 1 : -1; const A = V(x - s * w / 2, y(z + s * dz) + lift, z + s * dz + s * lift), B = V(x + s * w / 2, A.y, A.z), C = V(B.x, y(z - s * dz) + lift, z - s * dz + s * lift), D = V(A.x, C.y, C.z); const u = mat.w && mat !== M.paneIn ? w * TEXELS / mat.w : 1, t = mat.w && mat !== M.paneIn ? h * TEXELS / mat.h : 1; b.quad(A, B, C, D, mat, [0, 0, u, 0, u, t, 0, t]); };
   onSlope(2.5, 1.15, 1.35, 1.25, P.cream, 0.05); onSlope(2.5, 1.15, 1.15, 1.02, M.paneIn, 0.08);
   onSlope(0.9, 2.9, 0.62, 0.8, M.sea, 0.05); onSlope(1.35, 2.65, 0.5, 0.6, M.planks, 0.06);
   onSlope(-3.3, 1.2, 0.8, 0.8, M.sea, 0.05); onSlope(-1.2, -2.85, 0.75, 0.8, M.sea, 0.05); onSlope(-2.9, -1.2, 0.8, 0.8, M.planks, 0.05);
@@ -802,7 +891,7 @@ function buildShell(G, colliders) {
     b.box(D.minX - 0.14, L.floorY, -0.05, 0.14, D.height, T + 0.12, P.cream); b.box(D.maxX, L.floorY, -0.05, 0.14, D.height, T + 0.12, P.cream); b.box(D.minX - 0.14, y1, -0.05, 1.48, 0.15, T + 0.14, P.cream);
     // Porch roof on brackets and posts.
     const rx0 = -1.75, rx1 = 1.75, za = T, zb = 1.95, ya = 3.35, yb = 2.72;
-    b.quad(V(rx0, yb, zb), V(rx1, yb, zb), V(rx1, ya, za), V(rx0, ya, za), M.plum, [0, 0, 1.75, 0, 1.75, 1.05, 0, 1.05]);
+    b.quad(V(rx0, yb, zb), V(rx1, yb, zb), V(rx1, ya, za), V(rx0, ya, za), M.plum, [0, 0, 0.875, 0, 0.875, 0.525, 0, 0.525]);
     b.quad(V(rx0, ya - 0.12, za), V(rx1, ya - 0.12, za), V(rx1, yb - 0.12, zb), V(rx0, yb - 0.12, zb), P.woodDark);
     b.quad(V(rx1, yb - 0.12, zb), V(rx1, ya - 0.12, za), V(rx1, ya, za), V(rx1, yb, zb), P.cream); b.quad(V(rx0, ya - 0.12, za), V(rx0, yb - 0.12, zb), V(rx0, yb, zb), V(rx0, ya, za), P.cream);
     b.box(rx0, yb - 0.16, zb - 0.06, rx1 - rx0, 0.18, 0.1, P.cream); for (let i = 0; i < 9; i++) b.box(rx0 + 0.1 + i * 0.4, yb - 0.27, zb - 0.02, 0.2, 0.12, 0.05, i % 2 ? P.mustard : P.cream);
@@ -922,7 +1011,8 @@ function buildBalloon({ kind, r }) {
   b.cyl(0, r * 1.0, 0, 0.26, 0.12, P.mustard, { seg: 10 }); b.ball(0, r * 1.0 + 0.1, 0, 0.12, P.mustardLight);
   b.cyl(0, -r * 1.42, 0, r * 0.24, 0.16, P.mustardDark, { seg: 10 }); b.cyl(0, -r * 1.42 - 0.12, 0, r * 0.16, 0.12, P.mustard, { seg: 10 });
   for (let i = 0; i < 5; i++) { const a = i / 5 * TAU + 0.4; b.box(cos(a) * r * 0.25 - 0.04, -r * 1.42 - 0.34, sin(a) * r * 0.25 - 0.04, 0.08, 0.3, 0.08, i % 2 ? P.coral : P.cream); }
-  const group = new THREE.Group(); group.add(b.build()); return group;
+  const group = new THREE.Group(), body = b.build();
+  group.add(body); return group;
 }
 
 // ------------------------------------------------------------------ animated bits
@@ -1002,6 +1092,7 @@ export function createExterior() {
     db.box(dw / 2 - 0.025, 1.27, s > 0 ? 0.08 : -0.1, 0.05, 0.5, 0.02, P.mustard);
   }
   const door = db.build(); door.name = 'door'; door.position.set(D.minX, L.floorY, D.z + 0.1); group.add(door);
+  for (const m of door.children) if (m.material.emissive) { m.material = m.material.clone(); m.material.emissive.set('#3c1713'); } // keeps the red clear in the porch shade
   const doorCollider = box3(D.minX, 0, D.z, D.maxX, L.floorY + dh, D.z + L.wallT);
   colliders.push(doorCollider);
   function setDoor(k) {

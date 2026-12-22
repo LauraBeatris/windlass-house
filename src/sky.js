@@ -19,24 +19,38 @@ const spriteVert = /* glsl */`
   varying vec2 vUv;
   void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 
-// Puffs are [x, y, r]; later ones sit in front. Lit from the upper left, flat underneath.
-function cloudTexture(w, h, puffs, tones, base = h - 1) {
-  return pixelTexture(w, h, (px) => {
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      if (y > base) continue;
-      let hit = null;
-      for (const p of puffs) if ((x - p[0]) ** 2 + ((y - p[1]) * 1.12) ** 2 <= p[2] ** 2) hit = p;
-      if (!hit) continue;
-      let k = ((x - hit[0]) * 0.45 + (y - hit[1]) * 0.95) / hit[2];
-      k += Math.max(0, (y - base * 0.62) / base) * 1.5;
-      k += ((x + y) & 1) * 0.14;
-      px(x, y, tones[k < -0.42 ? 0 : k < 0.22 ? 1 : k < 0.72 ? 2 : 3]);
+// Puffs are [x, y, r]; later ones sit in front. Each is a ball lit from the upper left in flat bands with
+// clean edges, a thin bright rim and a shaded foot, so the cloud reads as stacked rounds. No dither.
+function cloudTexture(w, h, puffs, tones, k) {
+  const W = Math.round(w * k), H = Math.round(h * k), base = H - 1;
+  return pixelTexture(W, H, (px) => {
+    const at = (x, y) => {
+      let hit = -1;
+      if (y >= 0 && y <= base) puffs.forEach((p, i) => { if ((x - p[0] * k) ** 2 + ((y - p[1] * k) * 1.08) ** 2 <= (p[2] * k) ** 2) hit = i; });
+      return hit;
+    };
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = at(x, y);
+      if (i < 0) continue;
+      // Round the flat base off at both ends of every run.
+      const n = base - y, reach = Math.round((2 * k - n) * 1.6);
+      if (n < 2 * k && (at(x - reach, y) < 0 || at(x + reach, y) < 0)) continue;
+      const [cx, cy, r] = puffs[i], dx = (x - cx * k) / (r * k), dy = (y - cy * k) / (r * k);
+      const wob = 0.05 * Math.sin(Math.atan2(dy, dx) * 5 + cx);
+      // Distance from a point up and to the left: bands curve round the puff.
+      let d = Math.hypot(dx + 0.42, dy + 0.55) + wob + Math.max(0, y / base - 0.72) * 1.5;
+      if (y > base - 2 * k) d += 0.4;
+      let tone = d < 0.62 ? 0 : d < 1.08 ? 1 : d < 1.46 ? 2 : 3;
+      // Bright rim where this puff stands in front of another one.
+      const up = at(x, y - 1), left = at(x - 1, y);
+      if (tone < 3 && dy < -0.2 && ((up >= 0 && up !== i) || (left >= 0 && left !== i && dx < 0))) tone = 0;
+      px(x, y, tones[tone]);
     }
   });
 }
 
-const DAY = [PAL.white, '#f1f1fb', '#dcdcf5', '#c6c5ee'];
-const HAZE = ['#eef3f6', '#e0e5f4', '#d3d7f1', '#c9cbee'];
+const DAY = [PAL.white, '#f0effb', '#d9d8f5', '#bfbdec'];
+const HAZE = ['#e4e5f7', '#d9daf4', '#cdcef0', '#c4c3ed'];
 const MINTY = [PAL.white, '#eafaf1', '#d2efe2', '#b9dfd6'];
 
 const SHAPES = {
@@ -66,6 +80,9 @@ function isletTexture(seed) {
   });
 }
 
+const FAR_K = 1.5, SEA_K = 4 / 3;
+const TEXEL = 1 / (16 * Math.SQRT2); // cloud-sea texel: one pixel at the outdoor zooms, like every other texel
+
 export function createSky(view) {
   const group = new THREE.Group();
 
@@ -85,7 +102,7 @@ export function createSky(view) {
       void main() {
         float k = clamp(1.0 - gl_FragCoord.y / uH, 0.0, 1.0) * ${(BANDS.length - 1).toFixed(1)};
         // Hold each colour flat for a while, then dither quickly to the next one.
-        float f = clamp((fract(k) - 0.3) / 0.4, 0.0, 1.0);
+        float f = clamp((fract(k) - 0.42) / 0.16, 0.0, 1.0);
         int i = int(floor(k)) + (f > bayer(ivec2(gl_FragCoord.xy)) ? 1 : 0);
         gl_FragColor = vec4(uCols[clamp(i, 0, ${BANDS.length - 1})], 0.0);
       }`,
@@ -104,7 +121,7 @@ export function createSky(view) {
     }
     return mats.get(key);
   };
-  const cloudMat = (shape, tones) => matFor(shape + tones[3], () => cloudTexture(...SHAPES[shape], tones));
+  const cloudMat = (shape, tones, k) => matFor(shape + tones[3] + k, () => cloudTexture(...SHAPES[shape], tones, k));
 
   const sprites = [];
   const add = (material, w, h, opts) => {
@@ -114,7 +131,8 @@ export function createSky(view) {
     camSpace.add(mesh);
     sprites.push({ mesh, w, h, ...opts });
   };
-  const cloud = (shape, tones, opts) => add(cloudMat(shape, tones), SHAPES[shape][0], SHAPES[shape][1], opts);
+  // Far clouds are drawn 1.5 times finer than their shape table, the cloud sea at the texel size of the island.
+  const cloud = (shape, tones, opts, k = opts.far ? FAR_K : SEA_K) => add(cloudMat(shape, tones, k), Math.round(SHAPES[shape][0] * k), Math.round(SHAPES[shape][1] * k), opts);
 
   // Far layer: pinned to the screen, one texel = one pixel at every zoom. x and y are 0..1 of the view.
   cloud('wisp', HAZE, { far: 1, x: 0.10, y: 0.90, v: 2.0, z: 116 });
@@ -137,12 +155,12 @@ export function createSky(view) {
   ];
   for (const [shape, tones, x, y, z, v] of sea) cloud(shape, tones, { x, y, z, v });
 
-  const TEXEL = 1 / (12 * Math.SQRT2); // cloud-sea texel, one pixel at the overview zoom
   const SPAN = 58;
   const wrap = (v, n) => ((v % n) + n) % n;
 
   function update(dt, t, camera, target) {
-    const { ppu, width, height, yaw } = view;
+    const { density: ppu, width, height, yaw, scale, ss, far } = view;
+    const dot = far * ss / scale; // target pixels per texel of the far layer, 1 whenever the zoom is at rest
     backdrop.material.uniforms.uH.value = height;
     camSpace.position.copy(camera.position);
     camSpace.quaternion.copy(camera.quaternion);
@@ -155,9 +173,10 @@ export function createSky(view) {
       let x, y, k;
       if (s.far) {
         k = 1 / ppu;
-        const span = Math.max(width, 420) + s.w * 2;
-        x = (wrap(s.x * (span - s.w * 2) + s.w + t * s.v + yaw * 130 - tr * 1.6, span) - span / 2) * k;
-        y = ((s.y - 0.5) * height - tu * 1.2 + Math.sin(t * 0.4 + (s.bob ?? 0)) * (s.bob ? 3 : 1.5)) * k;
+        const w = s.w * dot, span = Math.max(width, 420 * dot) + w * 2;
+        x = (wrap(s.x * (span - w * 2) + w + (t * s.v + yaw * 130 - tr * 1.6) * dot * 1.4, span) - span / 2) * k;
+        y = ((s.y - 0.5) * height - tu * 1.7 * dot + Math.sin(t * 0.4 + (s.bob ?? 0)) * (s.bob ? 4 : 2) * dot) * k;
+        k *= dot;
       } else {
         k = TEXEL;
         x = wrap(s.x + t * s.v + yaw * (s.z < 50 ? 17 : 10) + SPAN / 2, SPAN) - SPAN / 2 - tr;

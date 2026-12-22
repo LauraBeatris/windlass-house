@@ -4,12 +4,35 @@ import { PAL } from './shared.js';
 
 const PITCH = Math.PI / 6;
 const DIST = 60;
-const PAD = 1; // spare texels round the edge, used by the sub-texel scroll
+const PAD = 1; // spare cells round the edge, used by the sub-texel scroll
 const TARGET_H = 400;
 
 // Pixels per world unit. 16 * sqrt(2) draws a wall texel exactly one pixel wide at 45 degrees.
 const UNIT = 16 * Math.SQRT2;
+// These are framings, measured against the base scale from resize(). How finely each one is drawn is
+// chosen by grain(): the far zooms use smaller screen pixels instead of throwing texels away.
 export const ZOOMS = [0.5, 0.75, 1, 1.5, 2, 3].map((k) => k * UNIT);
+
+// For `want` device pixels per texel, pick the whole number of device pixels per target pixel (scale).
+// The best fit gives every texel exactly 1, 2 or 3 pixels, with pixels as near the base size as possible.
+// Below one device pixel per texel the scene is drawn at double size and averaged down (ss = 2).
+function grain(want, base) {
+  if (want < 0.99) return { scale: 1, ss: 2 };
+  let best = 0;
+  for (let n = 1; n <= 3; n++) {
+    const s = want / n;
+    if (s >= 1 && Math.abs(s - Math.round(s)) < 1e-3 && (!best || Math.abs(s - base) < Math.abs(best - base))) best = Math.round(s);
+  }
+  return { scale: best || Math.max(1, Math.min(base, Math.floor(want))), ss: 1 };
+}
+
+// Toon light with a hue shift: full sun is neutral, the turn away from it goes violet, not grey.
+// Replaces three's grey ramp lookup, so it covers every toon() material, whichever module made it.
+THREE.ShaderChunk.gradientmap_pars_fragment = /* glsl */`
+  vec3 getGradientIrradiance( vec3 normal, vec3 lightDirection ) {
+    float d = dot( normal, lightDirection );
+    return d > 0.95 ? vec3( 1.14, 1.12, 1.04 ) : d > 0.42 ? vec3( 1.0 ) : d > 0.08 ? vec3( 0.66, 0.62, 0.74 ) : d > -0.3 ? vec3( 0.27, 0.24, 0.40 ) : vec3( 0.12, 0.11, 0.22 );
+  }`;
 
 const quadVert = /* glsl */`
   out vec2 vUv;
@@ -28,26 +51,62 @@ const edgeFrag = /* glsl */`
     c = clamp(c, 0.0, 1.0);
     return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
   }
+  float A(ivec2 p) { return texelFetch(tColor, clamp(p, ivec2(0), lim), 0).a; }
+  // How much a pixel sits in a corner: the surface bends towards the eye on both sides of it, seen over
+  // a few pixels. Flat ground, silhouettes and see-through plants score nothing.
+  float bend(ivec2 p, ivec2 o, float c, float reach) {
+    float a0 = A(p + o), a1 = A(p - o);
+    if (min(a0, a1) < 0.75) return 0.0;
+    float k = 2.0 * c - D(p + o) - D(p - o);
+    // In a real corner the bend grows with the distance; beside a raised frame it is one fixed step.
+    ivec2 q = o + 2 * sign(o);
+    float grow = 2.0 * c - D(p + q) - D(p - q) - k;
+    return step(0.35 * reach * uPx, k) * step(k, 2.6 * reach * uPx + 0.12) * step(0.65 * uPx, grow);
+  }
   void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
     lim = textureSize(tDepth, 0) - 1;
     vec4 src = texelFetch(tColor, p, 0);
     vec3 col = toSRGB(src.rgb);
-    if (src.a > 0.75) {
-      float c = D(p);
-      float l = D(p + ivec2(-1, 0)), r = D(p + ivec2(1, 0));
-      float u = D(p + ivec2(0, 1)), d = D(p + ivec2(0, -1));
-      float h = l + r - 2.0 * c, v = u + d - 2.0 * c;
-      // Silhouette: a neighbour drops away much faster than the opposite side slopes.
-      float far = max(max(l, r), max(u, d)) - c;
-      float s = max(h, v);
-      float sil = step(0.34 + 2.0 * uPx, s) * step(0.34 + 2.0 * uPx, far);
-      // Convex crease: lit rim. Concave crease: soft contact line.
-      float ridge = (1.0 - sil) * step(0.9 * uPx, s) * step(max(abs(h), abs(v)), 0.34 + 2.0 * uPx);
-      float valley = (1.0 - sil) * step(0.9 * uPx, -min(h, v)) * step(-min(h, v), 0.3);
-      col = mix(col, col * 0.30 + uInk * 0.45, sil);
-      col = mix(col, min(col * 1.16 + 0.03, vec3(1.0)), ridge * 0.8);
-      col = mix(col, col * 0.80 + uInk * 0.05, valley * (1.0 - ridge));
+    if (src.a > 0.25) {
+      ivec2 X = ivec2(1, 0), Y = ivec2(0, 1);
+      bool sky = min(min(A(p - X), A(p + X)), min(A(p + Y), A(p - Y))) < 0.25;
+      if (src.a > 0.75) {
+        float c = D(p);
+        float l = D(p - X), r = D(p + X), u = D(p + Y), d = D(p - Y);
+        float h = l + r - 2.0 * c, v = u + d - 2.0 * c;
+        float lim1 = 0.30 + 2.0 * uPx;
+        // Silhouette: a neighbour drops away much faster than the opposite side slopes.
+        float far = max(max(l, r), max(u, d)) - c;
+        float s = max(h, v);
+        float sil = step(lim1, s) * step(lim1, far);
+        // Rails, ropes and poles one or two pixels wide would turn to solid ink, so they keep their colour.
+        bool thin = (min(l, r) - c > lim1) || (min(u, d) - c > lim1)
+          || (max(l, r) - c > lim1 && min(D(p - 2 * X), D(p + 2 * X)) - c > lim1)
+          || (max(u, d) - c > lim1 && min(D(p - 2 * Y), D(p + 2 * Y)) - c > lim1);
+        // Convex crease: lit rim. Concave crease: soft contact line.
+        float ridge = (1.0 - sil) * step(0.9 * uPx, s) * step(max(abs(h), abs(v)), lim1);
+        float valley = (1.0 - sil) * step(0.9 * uPx, -min(h, v)) * step(-min(h, v), 0.3);
+        // Contact shade: two flat steps, violet like the other shadows.
+        // Alpha 0.9 marks a face: outlined like anything solid, but never shaded by what sits next to it.
+        float open = step(0.95, src.a);
+        float near = open * max(bend(p, 2 * X, c, 2.0), bend(p, 2 * Y, c, 2.0));
+        float wide = max(near, open * max(bend(p, 5 * X, c, 5.0), bend(p, 4 * Y, c, 4.0)));
+        col *= mix(vec3(1.0), vec3(0.88, 0.86, 0.94), wide * (1.0 - sil));
+        col *= mix(vec3(1.0), vec3(0.88, 0.85, 0.94), near * (1.0 - sil));
+        // Outer line: dark ink. Inner line: a deep shade of the thing itself.
+        vec3 inner = col * vec3(0.46, 0.40, 0.50) + uInk * 0.16;
+        vec3 outer = col * 0.20 + uInk * 0.66;
+        vec3 line = thin ? col * vec3(0.74, 0.68, 0.76) : sky ? outer : inner;
+        col = mix(col, line, sil);
+        col = mix(col, min(col * 1.16 + 0.03, vec3(1.0)), ridge * 0.8);
+        col = mix(col, col * vec3(0.80, 0.76, 0.84) + uInk * 0.05, valley * (1.0 - ridge));
+      } else if (sky) {
+        // Leaves against the sky get a line in their own colour, unless they are only a pixel wide.
+        float open = 0.0;
+        for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) open += step(A(p + ivec2(i, j)), 0.25);
+        if (open < 4.5) col = col * vec3(0.52, 0.50, 0.62) + uInk * 0.12;
+      }
     }
     outColor = vec4(col, 1.0);
   }`;
@@ -55,11 +114,15 @@ const edgeFrag = /* glsl */`
 const blitFrag = /* glsl */`
   uniform sampler2D tColor;
   uniform float uScale;
+  uniform int uSS;
   uniform vec2 uShift;
   out vec4 outColor;
+  vec3 at(ivec2 p) { return texelFetch(tColor, clamp(p, ivec2(0), textureSize(tColor, 0) - 1), 0).rgb; }
   void main() {
-    ivec2 p = ivec2(floor((gl_FragCoord.xy + uShift) / uScale)) + ${PAD};
-    outColor = vec4(texelFetch(tColor, clamp(p, ivec2(0), textureSize(tColor, 0) - 1), 0).rgb, 1.0);
+    ivec2 p = (ivec2(floor((gl_FragCoord.xy + uShift) / uScale)) + ${PAD}) * uSS;
+    vec3 c = at(p);
+    if (uSS == 2) c = (c + at(p + ivec2(1, 0)) + at(p + ivec2(0, 1)) + at(p + ivec2(1, 1))) * 0.25;
+    outColor = vec4(c, 1.0);
   }`;
 
 const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
@@ -75,8 +138,8 @@ export function createRenderer(canvas) {
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, DIST * 2);
 
   // --- Light. The sun hangs off the camera yaw so every angle keeps a lit side and a shaded side.
-  const hemi = new THREE.HemisphereLight('#dfe4ff', '#b79aa8', 1.75);
-  const sun = new THREE.DirectionalLight('#fff0d2', 2.15);
+  const hemi = new THREE.HemisphereLight('#c9c6ff', '#9a86c0', 1.62);
+  const sun = new THREE.DirectionalLight('#ffeccb', 2.55);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   Object.assign(sun.shadow.camera, { left: -15, right: 15, top: 17, bottom: -13, near: 1, far: 70 });
@@ -105,11 +168,13 @@ export function createRenderer(canvas) {
     uRange: { value: camera.far - camera.near }, uPx: { value: 1 }, uInk: { value: ink },
   });
   const blitMat = quadMat(blitFrag, {
-    tColor: { value: edged.texture }, uScale: { value: 1 }, uShift: { value: new THREE.Vector2() },
+    tColor: { value: edged.texture }, uScale: { value: 1 }, uSS: { value: 1 }, uShift: { value: new THREE.Vector2() },
   });
 
   // --- View state
-  const view = { width: 1, height: 1, scale: 1, ppu: ZOOMS[1], yaw: Math.PI / 4 };
+  // ppu is the framing (compare it with ZOOMS). density is target pixels per world unit, base the framing's
+  // device pixels per target pixel, scale the real one, far the device pixels per texel of the far sky.
+  const view = { width: 1, height: 1, cols: 1, rows: 1, base: 1, scale: 1, ss: 1, far: 1, ppu: ZOOMS[1], density: ZOOMS[1], yaw: Math.PI / 4 };
   const target = new THREE.Vector3(0, 4, 0);
   const goal = target.clone();
   let quarter = 0; // completed + pending quarter turns, unbounded
@@ -123,14 +188,27 @@ export function createRenderer(canvas) {
     const dpr = Math.min(window.devicePixelRatio || 1, 3);
     const w = Math.max(1, Math.round(canvas.clientWidth * dpr));
     const h = Math.max(1, Math.round(canvas.clientHeight * dpr));
-    // Whole device pixels per texel, at least 400 texels tall when possible, never fewer than 270 px across on a narrow phone.
-    const scale = Math.max(1, Math.min(Math.floor(h / TARGET_H), Math.floor(w / 270)));
+    // Base scale: at least 400 rows when possible, never fewer than 270 columns on a narrow phone.
+    view.base = Math.max(1, Math.min(Math.floor(h / TARGET_H), Math.floor(w / 270)));
     renderer.setSize(w, h, false);
-    view.scale = scale;
-    view.width = Math.ceil(w / scale) + PAD * 2;
-    view.height = Math.ceil(h / scale) + PAD * 2;
+    settle(true);
+  }
+
+  // Sizes the targets for a grain; only touches the GPU when something changed.
+  function setGrain({ scale, ss }, force = false) {
+    if (!force && scale === view.scale && ss === view.ss) return;
+    view.scale = scale; view.ss = ss;
+    view.cols = Math.ceil(canvas.width / scale) + PAD * 2;
+    view.rows = Math.ceil(canvas.height / scale) + PAD * 2;
+    view.width = view.cols * ss; view.height = view.rows * ss;
     lowRes.setSize(view.width, view.height);
     edged.setSize(view.width, view.height);
+  }
+  const grainAt = (i) => grain(ZOOMS[i] / UNIT * view.base, view.base);
+  function settle(force) {
+    const g = grainAt(zoomIndex);
+    setGrain(g, force);
+    view.far = g.scale / g.ss;
   }
 
   function rotate(dir) {
@@ -142,7 +220,10 @@ export function createRenderer(canvas) {
     i = THREE.MathUtils.clamp(i, 0, ZOOMS.length - 1);
     if (i === zoomIndex) return;
     zoomIndex = i;
-    zoomAnim = { from: view.ppu, to: ZOOMS[i], t: 0 };
+    // Travel at the finer of the two grains, then settle on the new one.
+    const g = grainAt(i);
+    zoomAnim = { from: view.ppu, to: ZOOMS[i], t: 0, far0: view.far, far1: g.scale / g.ss };
+    if (g.scale / g.ss < view.scale / view.ss) setGrain(g);
   }
 
   const offset = new THREE.Vector3();
@@ -155,11 +236,13 @@ export function createRenderer(canvas) {
     if (zoomAnim) {
       zoomAnim.t = Math.min(1, zoomAnim.t + dt / 0.4);
       view.ppu = zoomAnim.from * Math.pow(zoomAnim.to / zoomAnim.from, easeInOut(zoomAnim.t));
-      if (zoomAnim.t === 1) { view.ppu = zoomAnim.to; zoomAnim = null; }
+      view.far = zoomAnim.far0 + (zoomAnim.far1 - zoomAnim.far0) * easeInOut(zoomAnim.t);
+      if (zoomAnim.t === 1) { view.ppu = zoomAnim.to; zoomAnim = null; settle(); }
     }
     target.lerp(goal, 1 - Math.exp(-dt * 5));
 
-    const { yaw, ppu } = view;
+    const cell = view.scale / view.ss; // device pixels per target pixel
+    const yaw = view.yaw, ppu = view.density = view.ppu * view.base / cell;
     const cp = Math.cos(PITCH), sp = Math.sin(PITCH);
     right.set(Math.cos(yaw), 0, -Math.sin(yaw));
     up.set(-Math.sin(yaw) * sp, cp, -Math.cos(yaw) * sp);
@@ -169,7 +252,7 @@ export function createRenderer(canvas) {
     const sx = target.dot(right) * ppu, sy = target.dot(up) * ppu;
     const ix = Math.round(sx), iy = Math.round(sy);
     blitMat.uniforms.uShift.value.set(
-      Math.round((sx - ix) * view.scale), Math.round((sy - iy) * view.scale));
+      Math.round((sx - ix) * cell), Math.round((sy - iy) * cell));
     offset.copy(right).multiplyScalar(ix / ppu).addScaledVector(up, iy / ppu)
       .addScaledVector(fwd, target.dot(fwd) - DIST);
     camera.position.copy(offset);
@@ -179,8 +262,9 @@ export function createRenderer(canvas) {
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
 
-    const a = yaw - 0.35;
-    sun.position.set(Math.sin(a) * 22, 27, Math.cos(a) * 22);
+    // Always from the upper left of the picture: left faces are lit, right faces are in half shade.
+    const a = yaw - 0.72;
+    sun.position.set(Math.sin(a) * 24, 26, Math.cos(a) * 24);
     sun.target.position.set(0, 2, 0);
     sun.position.y += 2;
   }
@@ -195,9 +279,10 @@ export function createRenderer(canvas) {
     renderer.info.reset();
     renderer.setRenderTarget(lowRes);
     renderer.render(scene, camera);
-    edgeMat.uniforms.uPx.value = 1 / view.ppu;
+    edgeMat.uniforms.uPx.value = 1 / view.density;
     pass(edgeMat, edged);
     blitMat.uniforms.uScale.value = view.scale;
+    blitMat.uniforms.uSS.value = view.ss;
     pass(blitMat, null);
   }
 
@@ -210,7 +295,7 @@ export function createRenderer(canvas) {
     const s = blitMat.uniforms.uShift.value;
     const px = (clientX - b.left) * k + s.x / view.scale + PAD;
     const py = (b.bottom - clientY) * k + s.y / view.scale + PAD;
-    ndc.set((px / view.width) * 2 - 1, (py / view.height) * 2 - 1);
+    ndc.set((px / view.cols) * 2 - 1, (py / view.rows) * 2 - 1);
     caster.setFromCamera(ndc, camera);
     return caster.ray.clone();
   }
@@ -221,8 +306,8 @@ export function createRenderer(canvas) {
     const s = blitMat.uniforms.uShift.value;
     tmp.copy(point).project(camera);
     return {
-      x: b.left + (((tmp.x + 1) / 2) * view.width - PAD - s.x / view.scale) / k,
-      y: b.bottom - (((tmp.y + 1) / 2) * view.height - PAD - s.y / view.scale) / k,
+      x: b.left + (((tmp.x + 1) / 2) * view.cols - PAD - s.x / view.scale) / k,
+      y: b.bottom - (((tmp.y + 1) / 2) * view.rows - PAD - s.y / view.scale) / k,
     };
   }
 
@@ -237,6 +322,6 @@ export function createRenderer(canvas) {
     get yaw() { return view.yaw; },
     get turning() { return !!turn; },
     // World units that fit across / up the screen at a zoom step.
-    span: (i) => ({ w: view.width / ZOOMS[i], h: view.height / ZOOMS[i] }),
+    span: (i) => ({ w: (canvas.width / view.base + PAD * 2) / ZOOMS[i], h: (canvas.height / view.base + PAD * 2) / ZOOMS[i] }),
   };
 }

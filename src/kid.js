@@ -7,6 +7,8 @@ const HIP = 6.5, NECK = 4.8;  // pivot heights in voxels: above the ground, abov
 const FPS = 12;            // poses are held between ticks for a hand-animated feel
 const GLOW = 0.4;
 const TINT = '#ebe5ec';    // keeps the palette from bleaching under a bright sun
+// Alpha 0.9 tells the outline pass in render.js to keep contact shade off the face.
+const CLEAR = { transparent: true, blending: THREE.NoBlending, opacity: 0.9 };
 const WALK_MIN = 0.15, RUN_MIN = 3;
 
 // ---------------------------------------------------------------- voxel builder
@@ -93,10 +95,10 @@ function faceTexture(mood) {
         px(x, 2, PAL.ink); px(x + 1, 1, PAL.ink); px(x + 2, 2, PAL.ink);
       }
     }
-    px(0, 5, PAL.coral, 2, 1); px(9, 5, PAL.coral, 2, 1);
+    px(0, 5, PAL.coralLight, 2, 1); px(9, 5, PAL.coralLight, 2, 1);
     px(0, 7, PAL.skinDark, FACE_W, 1);              // chin shade, parts the face from the coat
     if (mood === 'happy') { px(3, 5, PAL.coralDark); px(7, 5, PAL.coralDark); px(4, 5, PAL.skinDark, 3, 1); px(4, 6, PAL.coralDark, 3, 1); }
-    else { px(3, 5, PAL.coralDark); px(7, 5, PAL.coralDark); px(4, 6, PAL.coralDark, 3, 1); }
+    else px(4, 6, PAL.coralDark, 3, 1);
   });
 }
 
@@ -112,7 +114,7 @@ function shadowTexture() {
 export function createKid() {
   const group = new THREE.Group();
   group.name = 'Juno';
-  const paint = toon({ vertexColors: true, color: TINT });
+  const paint = toon({ vertexColors: true, color: TINT, emissive: '#1c0c08' });   // a little warmth in the shade
 
   // Blob shadow stays on the ground while the body bobs.
   const shadow = new THREE.Mesh(
@@ -219,7 +221,7 @@ export function createKid() {
   head.add(skull.mesh(5.5, 0, 4, paint));
 
   const faces = { open: faceTexture('open'), blink: faceTexture('blink'), happy: faceTexture('happy') };
-  const face = new THREE.Mesh(new THREE.PlaneGeometry(FACE_W * V, FACE_H * V), toon({ map: faces.open, color: TINT }));
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(FACE_W * V, FACE_H * V), toon({ map: faces.open, color: '#b6aeb6', emissive: '#b8aaa8', emissiveMap: faces.open, ...CLEAR }));   // the face stays readable in shade
   face.position.set(0, 4 * V, 4.04 * V);
   head.add(face);
 
@@ -251,7 +253,7 @@ export function createKid() {
     if (edgeX !== edgeY) rims.set(x0 + x, y + 3, 0, PAL.mustardLight);
   }
   rims.set(5, 5, 0, PAL.mustardLight);
-  const glasses = rims.mesh(5.5, 0, 0, paint);
+  const glasses = rims.mesh(5.5, 0, 0, toon({ vertexColors: true, color: TINT, emissive: '#3a2a10', ...CLEAR }));
   glasses.scale.z = 0.5;
   glasses.position.z = 4.05 * V;
   head.add(glasses);
@@ -262,6 +264,7 @@ export function createKid() {
 
   // ---------------------------------------------------------------- animation
   let clock = 0, held = 1, frame = 0, tick = 0;
+  let onStep = null;         // called as each foot lands: ({ foot: 0 | 1, run })
   let blinkAt = 28, waveLeft = 0, look = 0, lookAt = 50, swing = 0;
 
   function pose(speed) {
@@ -275,6 +278,7 @@ export function createKid() {
     const s = Math.sin(a);
     const lift = Math.abs(Math.cos(a));   // highest as the legs pass
     const breath = Math.sin(tick / FPS * 2.2);
+    if (moving && frame % 6 === 3) onStep?.({ foot: frame === 3 ? 0 : 1, run: running });   // widest stride
 
     if (moving) {
       const reach = running ? 1.05 : 0.7;
@@ -333,13 +337,14 @@ export function createKid() {
       mood = 'blink';
       if (tick >= blinkAt + 2) blinkAt = tick + (Math.random() < 0.2 ? 3 : 25 + Math.random() * 40);
     }
-    if (face.material.map !== faces[mood]) face.material.map = faces[mood];
+    if (face.material.map !== faces[mood]) face.material.map = face.material.emissiveMap = faces[mood];
   }
 
   pose(0);
 
   return {
     group,
+    set onStep(fn) { onStep = fn; },
     // speed is in units per second: above 0.15 walks, 3 and up runs.
     update(dt, { speed = 0 } = {}) {
       clock += Math.min(dt, 0.25);

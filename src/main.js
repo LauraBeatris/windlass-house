@@ -20,9 +20,10 @@ async function present(name) {
   return !html.includes('main.js') || html.includes(name);
 }
 const solo = new URLSearchParams(location.search).has('solo'); // ?solo shows the world with placeholders only
+const VERSION = new URL(import.meta.url).search; // the ?v= in index.html, passed on so browsers drop old copies of these too
 async function load(name, make, fallback) {
   try {
-    if (!solo && await present(name)) return make(await import(`./${name}`));
+    if (!solo && await present(name)) return make(await import(`./${name}${VERSION}`));
   } catch (err) {
     console.warn(`${name} did not start, using a placeholder.`, err);
   }
@@ -75,6 +76,8 @@ function placeholderControls({ kid, getColliders, getWalkables, getCameraYaw }) 
   return api;
 }
 
+const noSound = () => ({ supported: false, muted: true, toggleMute() {}, play() {}, step() {}, stove() {}, glider() {}, bus: () => null, update() {} });
+
 // ------------------------------------------------------------------ start
 
 function shade(root) {
@@ -92,10 +95,12 @@ async function start() {
   const sky = createSky(view), exterior = createExterior();
   scene.add(sky.group, exterior.group);
 
+  const sound = await load('sound.js', (m) => m.createSound(), noSound);
   const [interior, kid] = await Promise.all([
-    load('interior.js', (m) => m.createInterior(), placeholderInterior),
+    load('interior.js', (m) => m.createInterior({ sound }), placeholderInterior),
     load('kid.js', (m) => m.createKid(), placeholderKid),
   ]);
+  kid.onStep = (foot) => sound.step(foot, controls.position);
   shade(interior.group); shade(kid.group);
   scene.add(interior.group, kid.group);
 
@@ -127,8 +132,14 @@ async function start() {
 
   // --- HUD
   const hint = $('#hint'), label = $('#label'), labelText = label.querySelector('span'), buttons = Object.fromEntries([...document.querySelectorAll('#tools [data-act]')].map((b) => [b.dataset.act, b]));
-  const acts = { left: () => px.rotate(-1), right: () => px.rotate(1), in: () => zoomBy(1), out: () => zoomBy(-1) };
+  const acts = { left: () => { px.rotate(-1); sound.play('turn'); }, right: () => { px.rotate(1); sound.play('turn'); }, in: () => { zoomBy(1); sound.play('click'); }, out: () => { zoomBy(-1); sound.play('click'); }, mute: () => { sound.toggleMute(); syncMute(); sound.play('click'); } };
   function syncTools() { buttons.in.disabled = px.zoomIndex === ZOOMS.length - 1; buttons.out.disabled = px.zoomIndex === 0; }
+  function syncMute() {
+    buttons.mute.classList.toggle('off', sound.muted);
+    buttons.mute.setAttribute('aria-label', sound.muted ? 'Turn sound on' : 'Turn sound off');
+    buttons.mute.title = sound.muted ? 'Sound on (M)' : 'Sound off (M)';
+  }
+  buttons.mute.hidden = !sound.supported; syncMute();
   for (const [k, b] of Object.entries(buttons)) b.addEventListener('click', () => { acts[k](); canvas.focus({ preventScroll: true }); });
   syncTools();
 
@@ -137,7 +148,7 @@ async function start() {
   label.addEventListener('click', () => { use(); canvas.focus({ preventScroll: true }); });
   addEventListener('keydown', (e) => {
     if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.code === 'KeyQ') acts.left(); else if (e.code === 'KeyE') acts.right(); else if (e.code === 'KeyF') use();
+    if (e.code === 'KeyQ') acts.left(); else if (e.code === 'KeyE') acts.right(); else if (e.code === 'KeyF') use(); else if (e.key.toLowerCase() === 'm' && sound.supported) acts.mute();
     else if (e.key === '+' || e.key === '=') zoomBy(1); else if (e.key === '-') zoomBy(-1);
   });
   let wheel = 0, wheelAt = 0;
@@ -179,8 +190,10 @@ async function start() {
 
     const near = Math.hypot(p.x - (L.door.minX + L.door.maxX) / 2, p.z - L.door.z) < 1.9 && p.y < 1.5;
     const want = force.door ?? (near ? 1 : 0);
+    const ajar = door;
     door += THREE.MathUtils.clamp(want - door, -dt * 2.6, dt * 4.5);
     exterior.setDoor(door);
+    if (!ajar && door) sound.play('doorOpen'); else if (ajar === 1 && door < 1) sound.play('doorClose'); else if (ajar && !door) sound.play('doorShut');
 
     if (inside !== wasInside) {
       if (inside) { outsideZoom = px.zoomIndex; px.setZoom(roomFits(4) ? 4 : roomFits(3) ? 3 : 2); } else if (wasInside !== null) px.setZoom(outsideZoom);
@@ -194,6 +207,7 @@ async function start() {
     exterior.update(dt, time);
     interior.update(dt, time);
     sky.update(dt, time, camera, px.target);
+    sound.update(dt, time, { position: p, inside, door });
     updateLabel();
     walked += controls.speed * dt;
     // First steps: come down from the overview, unless the visitor has already picked a zoom.
@@ -213,7 +227,7 @@ async function start() {
   px.render();
   document.body.classList.add('ready');
   performance.mark('windlass-ready');
-  window.windlass = { px, scene, exterior, interior, kid, controls, force, step, THREE };
+  window.windlass = { px, scene, exterior, interior, kid, controls, sound, force, step, THREE };
   requestAnimationFrame(frame);
 }
 
