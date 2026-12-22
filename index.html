@@ -9,7 +9,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath fill='%2374476b' d='M2 0h4v1h1v1h1v2H0V2h1V1h1z'/%3E%3Cpath fill='%234a8a7f' d='M1 4h6v4H1z'/%3E%3Cpath fill='%23e0685a' d='M3 5h2v3H3z'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;600&display=swap" media="print" onload="this.media='all'">
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
@@ -23,7 +23,24 @@
   html, body { height: 100%; margin: 0; overflow: hidden; background: #cfcdf2; overscroll-behavior: none; }
   body { font: 400 17px/1.25 "Pixelify Sans", ui-monospace, Menlo, monospace; color: var(--ink); -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
   #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; image-rendering: pixelated; outline: none; }
-  #veil { position: fixed; inset: 0; display: grid; place-items: center; background: #cfcdf2; font-size: 22px; transition: opacity .5s steps(5); pointer-events: none; }
+  /* Loading scene. The sky bands are the ones in sky.js, so only the island and the clouds fade in. --n counts finished steps. */
+  #veil { --n: 0; --k: 3px; position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 16px; text-align: center; font-size: 20px; background: linear-gradient(#a9a4e2 5.25%, #b6b0ea 7.25% 17.75%, #c3bdf0 19.75% 30.25%, #cfcdf2 32.25% 42.75%, #d6dcf0 44.75% 55.25%, #d3e6e6 57.25% 67.75%, #c9ecd6 69.75% 80.25%, #bfe6d2 82.25% 92.75%, #aedcc9 94.75%); transition: opacity .5s steps(5); pointer-events: none; }
+  #veil p { margin: 0; min-height: 2.5em; max-width: 21em; text-wrap: balance; }
+  #veil button { min-height: 44px; padding: 8px 18px 11px; }
+  #veil button[hidden] { display: none; }
+  #veil.stuck, #veil:has(button:not([hidden])) { pointer-events: auto; }
+  .rig { position: relative; flex: none; width: calc(72 * var(--k)); height: calc(134 * var(--k)); }
+  .rig .px { display: block; width: 100%; shape-rendering: crispEdges; }
+  .shaft { position: absolute; inset: 0 0 calc(34 * var(--k)); clip-path: inset(-100vh -100vw 0); }
+  .lift { position: absolute; top: calc(49 * var(--k)); width: 100%; transform: translateY(calc(var(--n) * -9 * var(--k))); transition: transform .45s steps(9); will-change: transform; }
+  .bob { animation: bob 2.6s steps(1) infinite; }
+  .rig .winch { position: absolute; bottom: calc(-1 * var(--k)); }
+  .rig .crank { position: absolute; left: calc(42 * var(--k)); bottom: calc(20 * var(--k)); width: calc(15 * var(--k)); transform: rotate(calc(var(--n) * 360deg)); transition: transform .45s steps(4); }
+  @keyframes bob { 50% { transform: translateY(var(--k)); } }
+  .ready .rig, .ready #veil p { opacity: 0; transition: opacity .3s steps(4); } /* gone before the house shows through */
+  .stuck .bob { animation: none; }
+  @media (max-height: 580px) { #veil { --k: 2px; gap: 12px; } }
+  @media (max-height: 420px) and (orientation: landscape) { #veil { display: grid; grid-template-columns: auto minmax(0, 15em); place-content: center; justify-items: start; gap: 12px 28px; text-align: left; } .rig { grid-row: 1 / 3; } #veil p { align-self: end; } #veil p:has(+ [hidden]) { grid-row: 1 / 3; align-self: center; min-height: 0; } }
   .ready #veil { opacity: 0; }
 
   /* Stepped corners, like the rest of the pixels. */
@@ -52,9 +69,6 @@
   #label[hidden] { display: none; }
   #label kbd { font: inherit; font-weight: 600; background: var(--ink); color: var(--cream); padding: 0 7px 2px; margin-right: 8px; }
 
-  #oops { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; font-size: 20px; }
-  #oops[hidden] { display: none; }
-
   @media (pointer: coarse), (max-width: 640px) {
     .key-only { display: none !important; }
     .touch-only { display: inline; }
@@ -66,6 +80,7 @@
     #tools .gap { flex: 1; }
   }
   @media (prefers-reduced-motion: reduce) { #veil, #hint { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .rig .lift { transform: translateY(calc(-45 * var(--k))); } .rig .crank { transform: none; } .rig, .rig *, #veil p { transition: none !important; animation: none; } .flag { opacity: .2; } .flag.on { opacity: 1; } }
 </style>
 </head>
 <body>
@@ -85,8 +100,16 @@
   <button class="plate" type="button" data-act="out" aria-label="Zoom out" title="Zoom out"><svg viewBox="0 0 12 12"><path d="M2 5h8v2H2z"/></svg></button>
   <button class="plate" type="button" data-act="in" aria-label="Zoom in" title="Zoom in"><svg viewBox="0 0 12 12"><path d="M5 2h2v3h3v2H7v3H5V7H2V5h3z"/></svg></button>
 </nav>
-<div id="veil" aria-hidden="true">Letting out rope…</div>
-<div id="oops" class="plate" hidden>This little world needs WebGL, and it did not start in this browser.</div>
-<script type="module" src="./src/main.js?v=play-3"></script>
+<div id="veil">
+  <div class="rig" aria-hidden="true">
+    <div class="shaft"><div class="lift"><div class="bob"><svg class="px" viewBox="0 0 72 100"><path fill="#4a2f4f" d="M31 0h10v1h-10zM28 1h3v1h-3zM41 1h3v1h-3zM26 2h2v1h-2zM44 2h2v1h-2zM24 3h2v1h-2zM46 3h2v1h-2zM23 4h1v1h-1zM48 4h1v1h-1zM22 5h1v1h-1zM49 5h1v1h-1zM21 6h1v1h-1zM50 6h1v1h-1zM20 7h1v1h-1zM51 7h1v1h-1zM19 8h1v2h-1zM52 8h1v2h-1zM18 10h1v8h-1zM53 10h1v8h-1zM19 18h1v3h-1zM52 18h1v3h-1zM20 21h1v2h-1zM51 21h1v2h-1zM21 23h1v1h-1zM50 23h1v1h-1zM22 24h1v1h-1zM49 24h1v1h-1zM23 25h1v1h-1zM48 25h1v1h-1zM24 26h1v1h-1zM47 26h1v1h-1zM25 27h1v1h-1zM46 27h1v1h-1zM26 28h1v1h-1zM45 28h1v1h-1zM27 29h1v1h-1zM44 29h1v1h-1zM28 30h1v1h-1zM43 30h1v1h-1zM29 31h1v1h-1zM42 31h1v1h-1zM30 32h1v1h-1zM41 32h1v1h-1zM31 33h10v1h-10z"/><path fill="#fffaf0" d="M31 1h3v1h-3zM28 2h5v1h-5zM27 3h5v2h-5zM25 4h2v1h-2zM26 5h5v1h-5zM24 6h5v1h-5zM21 7h2v1h-2zM20 8h2v2h-2zM19 10h2v4h-2z"/><path fill="#74476b" d="M34 1h1v1h-1zM38 1h1v1h-1zM26 3h1v1h-1zM32 3h1v1h-1zM40 3h1v1h-1zM25 5h1v1h-1zM32 5h1v1h-1zM40 5h1v1h-1zM47 5h1v1h-1zM23 7h1v1h-1zM31 7h1v1h-1zM41 7h1v1h-1zM49 7h1v1h-1zM22 9h1v1h-1zM31 9h1v1h-1zM41 9h1v1h-1zM50 9h1v1h-1zM21 11h1v1h-1zM30 11h1v1h-1zM42 11h1v1h-1zM51 11h1v1h-1zM21 13h1v1h-1zM30 13h1v1h-1zM42 13h1v1h-1zM51 13h1v1h-1zM21 15h1v1h-1zM30 15h1v1h-1zM42 15h1v1h-1zM51 15h1v1h-1zM21 17h1v1h-1zM30 17h1v1h-1zM42 17h1v1h-1zM51 17h1v1h-1zM22 19h1v1h-1zM31 19h1v1h-1zM41 19h1v1h-1zM50 19h1v1h-1zM23 21h1v1h-1zM31 21h1v1h-1zM41 21h1v1h-1zM49 21h1v1h-1zM24 23h1v1h-1zM31 23h1v1h-1zM41 23h1v1h-1zM48 23h1v1h-1zM25 25h1v1h-1zM32 25h1v1h-1zM40 25h1v1h-1zM47 25h1v1h-1zM27 27h1v1h-1zM33 27h1v1h-1zM39 27h1v1h-1zM45 27h1v1h-1zM29 29h1v1h-1zM33 29h1v1h-1zM39 29h1v1h-1zM43 29h1v1h-1zM30 31h1v1h-1zM34 31h1v1h-1zM38 31h1v1h-1z"/><path fill="#4a8a7f" d="M35 1h3v6h-3zM34 2h1v5h-1zM38 2h1v5h-1zM33 3h1v4h-1zM39 3h1v4h-1zM32 4h1v1h-1zM31 6h2v1h-2zM40 6h1v1h-1zM20 14h1v7h-1zM19 15h1v3h-1zM21 18h1v3h-1z"/><path fill="#fbeecb" d="M39 1h2v2h-2zM41 2h3v5h-3zM44 3h2v4h-2zM40 4h1v1h-1zM46 4h1v3h-1zM31 5h1v1h-1zM29 6h2v1h-2zM47 6h1v1h-1zM32 7h9v7h-9zM50 7h1v2h-1zM31 8h1v1h-1zM51 8h1v2h-1zM30 10h2v1h-2zM41 10h1v4h-1zM31 11h1v3h-1zM30 12h1v1h-1zM21 14h9v1h-9zM42 14h5v1h-5zM22 15h8v4h-8zM43 15h3v1h-3zM21 16h1v1h-1zM42 16h3v1h-3zM43 17h1v1h-1zM30 18h1v3h-1zM41 18h2v1h-2zM23 19h7v2h-7zM22 20h1v4h-1zM21 21h1v2h-1zM32 21h8v1h-8zM31 22h8v1h-8zM23 23h1v2h-1zM32 23h6v1h-6zM24 24h1v2h-1zM32 24h5v1h-5zM33 25h3v2h-3zM25 26h1v1h-1zM32 26h1v1h-1zM26 27h1v1h-1zM34 27h1v1h-1zM28 28h5v1h-5zM30 29h3v2h-3zM33 30h1v3h-1zM31 31h2v2h-2zM34 38h1v2h-1zM34 41h1v1h-1z"/><path fill="#7fb8a0" d="M33 2h1v1h-1zM19 14h1v1h-1z"/><path fill="#f7a383" d="M24 4h1v2h-1zM23 5h1v2h-1zM22 6h1v1h-1z"/><path fill="#dda03c" d="M47 4h1v1h-1zM48 5h1v2h-1zM49 6h1v1h-1zM28 7h3v3h-3zM27 8h1v6h-1zM26 9h1v5h-1zM24 10h2v4h-2zM28 10h2v4h-2zM23 11h1v3h-1zM22 12h1v2h-1zM27 28h1v1h-1zM28 29h1v1h-1zM29 30h1v1h-1zM31 34h6v1h-6z"/><path fill="#f6d07a" d="M24 7h4v1h-4zM22 8h5v1h-5zM23 9h3v1h-3zM21 10h3v1h-3zM22 11h1v1h-1zM21 12h1v1h-1z"/><path fill="#e0685a" d="M42 7h7v4h-7zM41 8h1v1h-1zM49 8h1v4h-1zM50 10h1v1h-1zM43 11h6v2h-6zM42 12h1v1h-1zM43 13h5v1h-5zM24 21h7v2h-7zM23 22h1v1h-1zM25 23h6v2h-6zM31 24h1v4h-1zM26 25h5v2h-5zM28 27h3v1h-3zM32 27h1v1h-1zM33 28h2v1h-2zM34 40h2v1h-2z"/><path fill="#dfb988" d="M51 10h2v1h-2zM52 11h1v3h-1zM51 12h1v1h-1zM47 14h4v4h-4zM46 15h1v6h-1zM45 16h1v5h-1zM44 17h1v4h-1zM43 18h1v3h-1zM47 18h3v3h-3zM42 19h1v2h-1zM41 20h1v1h-1zM40 21h1v3h-1zM50 21h1v2h-1zM39 22h1v5h-1zM49 22h1v2h-1zM38 23h1v5h-1zM37 24h1v4h-1zM47 24h2v1h-2zM36 25h1v3h-1zM46 26h1v1h-1zM35 27h1v1h-1zM39 28h5v1h-5zM40 29h3v1h-3zM38 30h4v1h-4zM39 31h3v1h-3zM38 32h3v1h-3zM35 38h1v2h-1zM35 41h1v2h-1zM29 42h6v1h-6zM36 42h7v1h-7zM35 52h1v2h-1zM35 55h1v2h-1zM35 58h1v2h-1zM35 61h1v2h-1zM35 64h1v2h-1zM35 67h1v2h-1zM35 70h1v2h-1zM35 73h1v2h-1zM35 76h1v2h-1zM35 79h1v2h-1zM35 82h1v2h-1zM35 85h1v2h-1zM35 88h1v2h-1zM35 91h1v2h-1zM35 94h1v2h-1zM35 97h1v2h-1z"/><path fill="#a8403f" d="M50 11h1v3h-1zM49 12h1v2h-1zM48 13h1v1h-1zM51 14h2v1h-2zM52 15h1v3h-1zM51 16h1v1h-1zM50 18h2v1h-2zM51 19h1v2h-1zM50 20h1v1h-1zM35 28h4v2h-4zM34 29h1v2h-1zM35 30h3v3h-3zM34 32h1v1h-1z"/><path fill="#a56d8c" d="M30 14h12v1h-12zM31 15h11v3h-11zM30 16h1v1h-1zM31 18h10v1h-10zM32 19h9v2h-9zM31 20h1v1h-1z"/><path fill="#2c5a5c" d="M42 21h7v2h-7zM41 22h1v1h-1zM42 23h6v1h-6zM40 24h7v1h-7zM41 25h6v1h-6zM40 26h6v1h-6zM40 27h5v1h-5zM44 28h1v1h-1zM42 30h1v1h-1z"/><path fill="#a86b2a" d="M37 34h4v2h-4zM31 35h6v1h-6z"/><path fill="#b98357" d="M31 36h1v6h-1zM32 44h2v2h-2zM36 44h2v2h-2zM30 46h2v2h-2zM34 46h2v2h-2zM38 46h1v2h-1zM32 48h2v2h-2zM36 48h2v2h-2zM36 51h1v2h-1zM36 54h1v2h-1zM36 57h1v2h-1zM36 60h1v2h-1zM36 63h1v2h-1zM36 66h1v2h-1zM36 69h1v2h-1zM36 72h1v2h-1zM36 75h1v2h-1zM36 78h1v2h-1zM36 81h1v2h-1zM36 84h1v2h-1zM36 87h1v2h-1zM36 90h1v2h-1zM36 93h1v2h-1zM36 96h1v2h-1zM36 99h1v1h-1z"/><path fill="#80543c" d="M40 36h1v6h-1zM30 44h2v2h-2zM34 44h2v2h-2zM38 44h4v2h-4zM32 46h2v2h-2zM36 46h2v2h-2zM39 46h3v4h-3zM30 48h2v2h-2zM34 48h2v2h-2zM38 48h1v2h-1zM35 51h1v1h-1zM36 53h1v1h-1zM35 54h1v1h-1zM36 56h1v1h-1zM35 57h1v1h-1zM36 59h1v1h-1zM35 60h1v1h-1zM36 62h1v1h-1zM35 63h1v1h-1zM36 65h1v1h-1zM35 66h1v1h-1zM36 68h1v1h-1zM35 69h1v1h-1zM36 71h1v1h-1zM35 72h1v1h-1zM36 74h1v1h-1zM35 75h1v1h-1zM36 77h1v1h-1zM35 78h1v1h-1zM36 80h1v1h-1zM35 81h1v1h-1zM36 83h1v1h-1zM35 84h1v1h-1zM36 86h1v1h-1zM35 87h1v1h-1zM36 89h1v1h-1zM35 90h1v1h-1zM36 92h1v1h-1zM35 93h1v1h-1zM36 95h1v1h-1zM35 96h1v1h-1zM36 98h1v1h-1zM35 99h1v1h-1z"/><path fill="#4b3029" d="M29 43h14v1h-14zM29 44h1v7h-1zM42 44h1v7h-1zM30 50h12v1h-12z"/><g class="flag"><path fill="#a8403f" d="M37 53h6v1h-6zM42 54h1v1h-1zM41 55h1v1h-1zM39 56h1v1h-1zM38 57h1v1h-1z"/><path fill="#e0685a" d="M37 54h5v1h-5zM37 55h4v1h-4zM37 56h2v1h-2zM37 57h1v1h-1z"/></g><g class="flag"><path fill="#a86b2a" d="M29 62h6v1h-6zM29 63h1v1h-1zM30 64h1v1h-1zM32 65h1v1h-1zM33 66h1v1h-1z"/><path fill="#dda03c" d="M30 63h5v1h-5zM31 64h4v1h-4zM33 65h2v1h-2zM34 66h1v1h-1z"/></g><g class="flag"><path fill="#2c5a5c" d="M37 71h6v1h-6zM42 72h1v1h-1zM41 73h1v1h-1zM39 74h1v1h-1zM38 75h1v1h-1z"/><path fill="#4a8a7f" d="M37 72h5v1h-5zM37 73h4v1h-4zM37 74h2v1h-2zM37 75h1v1h-1z"/></g><g class="flag"><path fill="#74476b" d="M29 80h6v1h-6zM29 81h1v1h-1zM30 82h1v1h-1zM32 83h1v1h-1zM33 84h1v1h-1z"/><path fill="#a56d8c" d="M30 81h5v1h-5zM31 82h4v1h-4zM33 83h2v1h-2zM34 84h1v1h-1z"/></g><g class="flag"><path fill="#a8403f" d="M37 89h6v1h-6zM42 90h1v1h-1zM41 91h1v1h-1zM39 92h1v1h-1zM38 93h1v1h-1z"/><path fill="#e0685a" d="M37 90h5v1h-5zM37 91h4v1h-4zM37 92h2v1h-2zM37 93h1v1h-1z"/></g></svg></div></div></div>
+    <svg class="px winch" viewBox="0 0 72 36"><path fill="#4b3029" d="M27 1h19v1h-19zM22 2h5v1h-5zM30 2h1v12h-1zM42 2h1v12h-1zM46 2h5v1h-5zM22 3h1v13h-1zM26 3h1v13h-1zM46 3h1v13h-1zM50 3h1v13h-1zM31 12h11v2h-11zM27 13h3v1h-3zM43 13h3v1h-3zM20 16h1v3h-1zM52 16h1v3h-1zM21 18h31v1h-31z"/><path fill="#f6d07a" d="M27 2h3v3h-3zM43 2h3v3h-3z"/><path fill="#dfb988" d="M31 2h2v5h-2zM34 2h2v5h-2zM37 2h2v5h-2zM40 2h2v5h-2z"/><path fill="#80543c" d="M33 2h1v10h-1zM36 2h1v10h-1zM39 2h1v10h-1zM25 3h1v13h-1zM49 3h1v13h-1zM31 10h2v2h-2zM34 10h2v2h-2zM37 10h2v2h-2zM40 10h2v2h-2zM21 17h31v1h-31z"/><path fill="#b98357" d="M23 3h2v14h-2zM47 3h2v14h-2zM31 7h2v3h-2zM34 7h2v3h-2zM37 7h2v3h-2zM40 7h2v3h-2zM21 16h2v1h-2zM25 16h22v1h-22zM49 16h3v1h-3z"/><path fill="#dda03c" d="M27 5h3v5h-3zM43 5h3v5h-3z"/><path fill="#a86b2a" d="M27 10h3v3h-3zM43 10h3v3h-3z"/><path fill="#9bbf57" d="M18 17h1v2h-1zM16 18h2v1h-2zM19 18h1v1h-1z"/><path fill="#5b8a3c" d="M19 17h1v1h-1zM53 17h1v6h-1zM15 18h1v4h-1zM54 18h3v4h-3zM16 19h37v3h-37zM18 22h2v1h-2zM23 22h1v1h-1zM29 22h2v1h-2zM41 22h1v1h-1zM47 22h2v1h-2zM52 22h1v1h-1z"/><path fill="#33532f" d="M14 19h1v5h-1zM57 19h1v5h-1zM15 22h3v2h-3zM20 22h3v1h-3zM24 22h5v1h-5zM31 22h10v1h-10zM42 22h5v1h-5zM49 22h3v1h-3zM54 22h3v1h-3zM18 23h2v1h-2zM25 23h4v2h-4zM45 23h5v1h-5zM55 23h2v1h-2z"/><path fill="#b4b4bd" d="M20 23h2v1h-2zM21 24h3v1h-3zM24 25h2v1h-2zM26 26h2v1h-2zM29 27h1v1h-1z"/><path fill="#7d7c8c" d="M22 23h3v1h-3zM29 23h11v4h-11zM19 24h2v1h-2zM24 24h1v1h-1zM22 25h2v1h-2zM26 25h3v1h-3zM40 25h1v2h-1zM24 26h2v1h-2zM28 26h1v2h-1zM27 27h1v1h-1zM30 27h10v1h-10zM29 28h10v1h-10zM31 29h8v1h-8zM34 30h5v1h-5zM36 31h2v1h-2z"/><path fill="#4c4a5c" d="M40 23h5v2h-5zM50 23h5v1h-5zM45 24h9v1h-9zM41 25h12v1h-12zM41 26h10v1h-10zM40 27h8v1h-8zM39 28h6v1h-6zM39 29h4v1h-4zM39 30h2v1h-2zM38 31h1v1h-1z"/></svg>
+    <svg class="px crank" viewBox="0 0 15 15"><path fill="#4b3029" d="M5 0h4v1h-4zM5 1h1v3h-1zM8 1h1v3h-1zM6 3h2v1h-2z"/><path fill="#e0685a" d="M6 1h2v2h-2z"/><path fill="#dda03c" d="M6 4h1v2h-1z"/><path fill="#a86b2a" d="M7 4h1v3h-1zM6 6h1v3h-1zM8 6h1v3h-1zM7 8h1v1h-1z"/><path fill="#f6d07a" d="M7 7h1v1h-1z"/></svg>
+  </div>
+  <p role="status">Letting out rope…</p>
+  <button class="plate" type="button" hidden>Try again</button>
+</div>
+<script src="./src/loading.js?v=play-4"></script>
+<script type="module" src="./src/main.js?v=play-4"></script>
 </body>
 </html>
