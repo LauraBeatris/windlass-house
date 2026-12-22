@@ -786,6 +786,7 @@ export function createInterior({ sound = null } = {}) {
   addInteractable('radio', 'Play the radio', 3.15, F, 0.8, 0.8, 0, () => {
     radioOn = !radioOn;
     if (radioOn) tune.start(); else tune.stop();
+    sound?.radio(radioOn);
     dialMat.color.set(radioOn ? P.glow : P.woodDark);
     interactables.find((i) => i.id === 'radio').label = radioOn ? 'Hush the radio' : 'Play the radio';
   });

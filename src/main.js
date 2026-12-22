@@ -21,6 +21,8 @@ async function present(name) {
 }
 const solo = new URLSearchParams(location.search).has('solo'); // ?solo shows the world with placeholders only
 const VERSION = new URL(import.meta.url).search; // the ?v= in index.html, passed on so browsers drop old copies of these too
+// Ask for all of them now, side by side, instead of one after another as start() reaches them.
+if (!solo) for (const name of ['sound.js', 'interior.js', 'kid.js', 'controls.js']) import(`./${name}${VERSION}`).catch(() => {});
 async function load(name, make, fallback) {
   try {
     if (!solo && await present(name)) return make(await import(`./${name}${VERSION}`));
@@ -76,7 +78,7 @@ function placeholderControls({ kid, getColliders, getWalkables, getCameraYaw }) 
   return api;
 }
 
-const noSound = () => ({ supported: false, muted: true, toggleMute() {}, play() {}, step() {}, stove() {}, glider() {}, bus: () => null, update() {} });
+const noSound = () => ({ supported: false, muted: true, toggleMute() {}, play() {}, step() {}, stove() {}, radio() {}, glider() {}, bus: () => null, update() {} });
 
 // ------------------------------------------------------------------ start
 
