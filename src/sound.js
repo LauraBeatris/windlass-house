@@ -5,6 +5,7 @@
 // and swallows its own errors so a sound can never stop the game.
 import { L } from './shared.js';
 
+const MUSIC = 0.55;                  // the band, under everything else
 const VOLUME = 0.62;                 // after the limiter, whose make-up gain it takes back
 const STORE = 'windlass-muted';
 const GOAT = { x: -4.7, z: 6.2, reach: 4.5 };
@@ -36,15 +37,16 @@ export function surfaceAt({ x, y, z }) {
 }
 
 // ---------------------------------------------------------------- noise
-function whiteNoise(ctx, seconds) {
-  const b = ctx.createBuffer(1, floor(ctx.sampleRate * seconds), ctx.sampleRate), d = b.getChannelData(0);
+const RATE = 44100;                  // contexts at other rates resample it
+function whiteNoise(seconds) {
+  const b = new AudioBuffer({ numberOfChannels: 1, length: RATE * seconds, sampleRate: RATE }), d = b.getChannelData(0);
   for (let i = 0; i < d.length; i++) d[i] = random() * 2 - 1;
   return b;
 }
 
 // Pink noise in stereo, with the end folded into the start so the loop has no seam.
-function pinkNoise(ctx, seconds) {
-  const n = floor(ctx.sampleRate * seconds), fold = floor(ctx.sampleRate * 0.5), b = ctx.createBuffer(2, n, ctx.sampleRate);
+function pinkNoise(seconds) {
+  const n = RATE * seconds, fold = RATE / 2, b = new AudioBuffer({ numberOfChannels: 2, length: n, sampleRate: RATE });
   for (let c = 0; c < 2; c++) {
     const raw = new Float32Array(n + fold);
     let p = 0, q = 0, r = 0;
@@ -59,6 +61,37 @@ function pinkNoise(ctx, seconds) {
   }
   return b;
 }
+let made = null;
+const noise = () => (made ??= { white: whiteNoise(2), pink: pinkNoise(7) });
+
+// ---------------------------------------------------------------- music
+// "Letting Out Rope": an original tune for the house. Easy-going, 4/4, in D like the radio's chime.
+// Notes are MIDI numbers, one slot per quaver; 0 lets the last note ring.
+const QUAVER = 60 / 88 / 2;
+const chord = (bass, ...notes) => ({ bass, notes });
+const D9 = chord(50, 57, 62, 64, 66), G9 = chord(43, 59, 62, 66, 69), Bm = chord(47, 57, 62, 66, 69), Em9 = chord(52, 55, 59, 62, 66);
+const DF = chord(54, 57, 62, 66, 69), Em = chord(52, 55, 59, 62, 67), As = chord(45, 57, 62, 64, 67), Fm = chord(54, 57, 61, 64, 69);
+const HOME = [D9, G9, Bm, Em9, G9, DF, Em, As], HOME_END = [...HOME.slice(0, 7), D9], AWAY = [Bm, Fm, G9, DF, Em, Fm, G9, As];
+const TUNE = [
+  [0, 0, 69, 71, 74, 0, 76, 0], [71, 0, 0, 69, 0, 0, 67, 0], [0, 66, 69, 0, 73, 0, 74, 0], [76, 0, 0, 0, 74, 71, 0, 0],
+  [0, 0, 78, 76, 74, 0, 71, 0], [69, 0, 0, 74, 0, 0, 69, 0], [67, 0, 69, 71, 0, 69, 67, 0], [64, 0, 0, 0, 0, 0, 0, 0],
+];
+const TUNE_END = [...TUNE.slice(0, 6), [67, 0, 71, 74, 0, 73, 71, 0], [74, 0, 0, 0, 0, 0, 0, 0]];
+const LIFT = [
+  [78, 0, 0, 0, 76, 0, 74, 0], [73, 0, 0, 69, 0, 0, 0, 0], [71, 0, 74, 0, 78, 0, 79, 0], [78, 0, 0, 74, 0, 0, 69, 0],
+  [0, 71, 74, 0, 76, 0, 0, 74], [73, 0, 0, 76, 0, 0, 73, 0], [74, 0, 71, 0, 69, 0, 67, 0], [69, 0, 0, 0, 0, 0, 0, 0],
+];
+// About two minutes round. The last part has no tune, so the ear gets a rest and the garden comes through.
+const FORM = [
+  { chords: [D9, G9, D9, G9] },
+  { chords: HOME, tune: TUNE, lead: 'pluck' },
+  { chords: HOME_END, tune: TUNE_END, lead: 'pluck', beat: true },
+  { chords: AWAY, tune: LIFT, lead: 'whistle', beat: true },
+  { chords: HOME_END, tune: TUNE_END, lead: 'both', beat: true },
+  { chords: [G9, DF, Em, D9, G9, DF, Em, As] },
+];
+const PATTERN = [0, 2, 1, 3, 2, 1, 3, 2];
+const hz = (midi) => 440 * 2 ** ((midi - 69) / 12);
 
 // ---------------------------------------------------------------- engine
 export function createEngine(ctx) {
@@ -75,7 +108,7 @@ export function createEngine(ctx) {
   const inGain = gain(0.2, limiter), indoor = filter('lowpass', 600, 0.3, inGain);
   const radio = gain(0.55, indoor);
 
-  const white = whiteNoise(ctx, 2), pink = pinkNoise(ctx, 7);
+  const { white, pink } = noise();
   const voices = new Set();
   const track = (src) => { voices.add(src); src.onended = () => { voices.delete(src); src.disconnect(); }; };
 
@@ -270,8 +303,75 @@ export function createEngine(ctx) {
   const fire = layer('lowpass', 260, 0.5, indoor);
   const glide = layer('bandpass', 800, 0.9, indoor);
 
+  // ---- the band. pump(until) writes the score ahead to that time on the audio clock.
+  const band = gain(0, limiter), air = ctx.createDelay(2), again = gain(0.26, air);
+  air.delayTime.value = QUAVER * 3; air.connect(filter('lowpass', 1900, 0.3, again)); air.connect(gain(0.3, band));
+  const dry = gain(1, band); dry.connect(gain(0.45, air));
+  const felt = filter('lowpass', 1300, 0.3, dry), pad = filter('lowpass', 750, 0.3, dry);
+
+  function held(to, { f, at, attack, length, release, level, type = 'sine', wobble = 0 }) {
+    const t = ctx.currentTime + at, o = ctx.createOscillator(), g = gain(0, to), end = t + max(length, attack) + release;
+    o.type = type; o.frequency.value = f;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(level, t + attack);
+    g.gain.linearRampToValueAtTime(level * 0.8, t + max(length, attack));
+    g.gain.linearRampToValueAtTime(0, end);
+    if (wobble) {
+      const v = ctx.createOscillator(), d = gain(0, o.frequency);
+      v.frequency.value = 4.8; d.gain.setValueAtTime(0, t); d.gain.linearRampToValueAtTime(f * wobble, t + 0.5);
+      v.connect(d); track(v); v.start(t); v.stop(end);
+    }
+    o.connect(g); track(o); o.start(t); o.stop(end + 0.01);
+  }
+  const leads = {
+    pluck(f, at, length, v) {
+      tone(dry, { f, at, attack: 0.004, decay: 1.1, level: 0.13 * v, type: 'triangle' });
+      tone(dry, { f: f * 2, at, attack: 0.002, decay: 0.45, level: 0.035 * v });
+      tone(dry, { f: f * 4, at, attack: 0.001, decay: 0.09, level: 0.012 * v });
+    },
+    whistle(f, at, length, v) {
+      held(dry, { f, at, attack: 0.07, length: length * 0.92, release: 0.16, level: 0.075 * v, wobble: 0.006 });
+      held(dry, { f: f * 2, at, attack: 0.09, length: length * 0.85, release: 0.12, level: 0.009 * v });
+    },
+    both(f, at, length, v) { leads.pluck(f, at, length, v * 0.8); leads.whistle(f, at, length, v * 0.6); },
+  };
+
+  let part = 0, bar = 0, slot = 0, due = 0;
+  function playSlot(when) {
+    const { chords, tune, lead, beat } = FORM[part], { bass, notes } = chords[bar];
+    // A touch of swing and a loose hand.
+    const at = max(0, when - ctx.currentTime + (slot % 2 ? QUAVER * 0.09 : 0) + between(0, 0.009));
+    if (slot === 0) for (const n of notes) for (const cents of [-4, 4]) {
+      held(pad, { f: hz(n + cents / 100), at, attack: 0.7, length: QUAVER * 7, release: 1.1, level: 0.019, type: 'triangle' });
+    }
+    if (slot === 0 || slot === 5) tone(dry, { f: hz(bass), at, attack: 0.008, decay: slot ? 0.7 : 1.3, level: slot ? 0.07 : 0.13, type: 'triangle' });
+    if (slot === 0 || random() < 0.86) tone(felt, { f: hz(notes[PATTERN[slot]]), at, attack: 0.006, decay: 0.75, level: 0.062 * between(0.7, 1), type: 'triangle' });
+    if (beat && slot % 4 === 0) tone(dry, { f: 84, end: 52, at, decay: 0.11, level: 0.055 });
+    if (beat && slot % 2) hiss(dry, { f: 5200, q: 0.6, at, attack: 0.012, decay: 0.045, level: 0.008 * between(0.7, 1.1) });
+    const note = tune?.[bar][slot];
+    if (note) {
+      let length = 1;
+      while (length < 6 && slot + length < 8 && !tune[bar][slot + length]) length++;
+      leads[lead](hz(note), at, length * QUAVER, between(0.85, 1));
+    }
+  }
+  const music = {
+    level: band.gain,
+    pump(until) {
+      if (due < ctx.currentTime) due = ctx.currentTime + 0.03;
+      while (due < until) {
+        playSlot(due); due += QUAVER;
+        if (++slot < 8) continue;
+        slot = 0;
+        if (++bar < FORM[part].chords.length) continue;
+        bar = 0; part = part + 1 < FORM.length ? part + 1 : 1;    // the opening is only heard once
+      }
+    },
+    rewind() { bar = slot = 0; due = 0; },                         // back to the start of this part
+  };
+
   return {
-    ctx, out, near, indoor, outdoor, radio, recipes, voices,
+    ctx, out, near, indoor, outdoor, radio, recipes, voices, music,
     layers: { wind, breeze, room, fire, glide },
     // 0 in the garden, 1 in the house.
     place(k) {
@@ -283,6 +383,7 @@ export function createEngine(ctx) {
       ease(wind.gain, 0.05 + 0.065 * k, tc); ease(wind.freq, 300 + 330 * k, tc);
       ease(breeze.gain, 0.004 + 0.018 * k, tc); ease(breeze.freq, 650 + 450 * k, tc);
     },
+    band(v) { ease(band.gain, v, v ? 0.05 : 0.25); },
     fire(k) { ease(fire.gain, 0.09 * k, 0.35); },
     glider(k, tilt = 0) { ease(glide.gain, 0.15 * k, k ? 0.08 : 0.12); if (k) ease(glide.freq, 800 + 420 * tilt, 0.08); },
     quiet() { for (const v of [...voices]) { try { v.stop(); } catch { /* not started */ } } },
@@ -296,7 +397,7 @@ export function createSound() {
   const remember = (v) => { try { localStorage.setItem(STORE, v ? '1' : '0'); } catch { /* storage blocked: lasts for this visit */ } };
 
   let engine = null, muted = recall(), asked = -Infinity, sleepTimer = 0, warned = false;
-  const state = { indoors: 0, stove: 0, stoveNear: 1, glider: 0, tilt: 0 };
+  const state = { radio: false, indoors: 0, stove: 0, stoveNear: 1, glider: 0, tilt: 0 };
   const wait = { gust: 0, bird: between(3, 7), creak: between(5, 11), pop: 0 };
   let breath = null;
 
@@ -311,27 +412,33 @@ export function createSound() {
     engine.place(state.indoors);
     engine.fire(state.stove * state.stoveNear);
     engine.glider(state.glider, state.tilt);
+    engine.band(state.radio ? 0 : MUSIC * (1 - 0.2 * state.indoors));
   }
   function wake() {
     if (!engine || muted || document.hidden) return;
     clearTimeout(sleepTimer);
     const { ctx, out } = engine;
     out.gain.cancelScheduledValues(ctx.currentTime);
-    out.gain.setTargetAtTime(VOLUME, ctx.currentTime, 0.08);
+    out.gain.setTargetAtTime(VOLUME, ctx.currentTime, 0.02);
     if (ctx.state !== 'running') { asked = performance.now(); settle(ctx.resume()); }
   }
-  // Only ever called from a gesture, and checks that the browser agrees it was one.
+  // The radio takes over from the band while it is on.
+  const pump = safe(() => { if (awake() && !state.radio) engine.music.pump(engine.ctx.currentTime + 0.6); });
+
+  // Runs on gestures, and once at the start in case one came while the page was loading.
   const unlock = safe(() => {
     if (muted || !AC || document.hidden) return;
-    if (navigator.userActivation && !navigator.userActivation.isActive) return;
+    if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
     if (engine) { if (engine.ctx.state !== 'running') wake(); return; }
     const ctx = new AC();
     try { engine = createEngine(ctx); } catch (err) { settle(ctx.close()); throw err; }
     engine.out.gain.value = 0;
-    engine.gust(0.3, 1.5); apply();
-    wake();
+    engine.gust(0.3, 0.15); apply();
+    wake(); pump();
+    setInterval(pump, 150);
   });
   for (const type of ['pointerdown', 'pointerup', 'click', 'keydown']) addEventListener(type, unlock, true);
+  setTimeout(safe(() => { if (AC) noise(); unlock(); }));         // get the slow part done before the first gesture
 
   document.addEventListener('visibilitychange', safe(() => {
     if (!engine) return;
@@ -381,6 +488,7 @@ export function createSound() {
     play: safe((name, options) => { if (awake()) engine.recipes[name](options); }),
     step: safe(({ foot, run }, position) => { if (awake()) engine.recipes.step({ surface: surfaceAt(position), foot, run }); }),
     stove: safe((on) => { state.stove = on ? 1 : 0; wait.pop = on ? 0.5 : 0; if (engine) apply(); }),
+    radio: safe((on) => { state.radio = on; if (!engine) return; if (!on) engine.music.rewind(); apply(); pump(); }),
     glider: safe((k, tilt) => { state.glider = k; state.tilt = tilt; if (engine) apply(); }),
     // Shared context for the radio, or null while there is none.
     bus: safe(() => (engine ? { ctx: engine.ctx, out: engine.radio } : null)),
