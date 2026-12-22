@@ -318,6 +318,19 @@ export function createRenderer(canvas) {
     pass(blitMat, null);
   }
 
+  // Builds every shader before the first frame, on the driver's own threads where it can. Left to the first
+  // render() they block the page, for about two seconds on a first visit. Each needs the target it will draw to.
+  function compile() {
+    renderer.setRenderTarget(lowRes);
+    const jobs = [renderer.compileAsync(scene, camera)];
+    for (const [material, to] of [[edgeMat, edged], [blitMat, null]]) {
+      quad.material = material;
+      renderer.setRenderTarget(to);
+      jobs.push(renderer.compileAsync(quad, quadCam));
+    }
+    return Promise.all(jobs);
+  }
+
   const ndc = new THREE.Vector2();
   const caster = new THREE.Raycaster();
   // Client coordinates to a world ray / world point to client coordinates.
@@ -347,7 +360,7 @@ export function createRenderer(canvas) {
   update(0);
   return {
     renderer, scene, camera, view, sun, hemi,
-    resize, update, render, rotate, setZoom, getRay, toClient, target, showThrough,
+    resize, update, render, compile, rotate, setZoom, getRay, toClient, target, showThrough,
     // Smoothly follow a point; pass true to jump there.
     follow(p, jump = false) { goal.copy(p); if (jump) target.copy(p); },
     get zoomIndex() { return zoomIndex; },
