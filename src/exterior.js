@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { L, PAL as P, TEXELS, pixelTexture, toon, shine, box3 } from './shared.js';
 import { POND, KERB, REEDS, pondDist, dryStrips, createPond } from './pond.js';
+import { createWashing } from './cloth.js';
 
 const { sin, cos, PI, abs, min, max, floor, hypot, round } = Math;
 const TAU = PI * 2;
@@ -692,9 +693,8 @@ function buildProps(B, colliders, loose) {
   b.box(-4.68, 0.45, -2.5, 0.3, 0.12, 0.36, P.coral); b.box(-4.68, 0.45, -1.75, 0.2, 0.24, 0.2, P.stoneLight);
   block(-4.78, -2.72, -4.2, -1.28);
 
-  // Washing line posts (cloth is animated separately).
+  // Washing line posts. The ropes and what hangs on them are in cloth.js.
   for (const x of [-2.6, 2.4]) { b.box(x - 0.06, 0, -6.46, 0.12, 2.0, 0.12, M.bark); b.box(x - 0.06, 1.86, -6.75, 0.12, 0.1, 0.7, P.wood); around(x, -6.4, 0.12); }
-  for (const dz of [-6.7, -6.12]) { let a = V(-2.6, 1.95, dz); for (let i = 1; i <= 8; i++) { const c = V(-2.6 + i * 0.625, 1.95 - 0.2 * sin(i / 8 * PI), dz); b.beam(a, c, 0.035, [M.softSolid, P.cream]); a = c; } }
   b.at(2.9, 0, -5.9, () => { b.cyl(0, 0.17, 0, 0.26, 0.34, P.sand, { top: 0.33, seg: 10 }); b.ball(0, 0.33, 0, 0.25, P.white, 0.5); b.box(-0.05, 0.38, 0.02, 0.2, 0.1, 0.15, P.coralLight); });
 
   // Mooring post with a coil of rope at the end of the path.
@@ -1037,22 +1037,6 @@ function buildGoat() {
   return { group: g, body: b, head: h };
 }
 
-function clothes() {
-  const items = [
-    [22, 18, 0.0, -6.7, (px) => { px(0, 0, P.coral, 22, 18); for (let y = 0; y < 18; y += 6) for (let x = 0; x < 22; x += 6) { px(x, y, (x + y) % 12 ? P.cream : P.mustardLight, 5, 5); } }],
-    [16, 16, -1.55, -6.7, (px) => { px(4, 0, P.seaLight, 8, 16); px(0, 1, P.seaLight, 16, 5); px(6, 0, P.seaDark, 4, 2); px(4, 8, P.sea, 8, 1); px(4, 11, P.sea, 8, 1); px(4, 14, P.sea, 8, 1); }],
-    [14, 17, 1.5, -6.7, (px) => { px(0, 0, P.plum, 14, 5); px(0, 5, P.plum, 6, 12); px(8, 5, P.plum, 6, 12); px(0, 0, P.plumLight, 14, 1); px(1, 11, P.mustardLight, 3, 3); }],
-    [22, 9, -1.1, -6.12, (px) => { for (const [x, c, k] of [[0, P.mustard, P.cream], [8, P.coral, P.white], [16, P.sea, P.cream]]) { px(x, 0, c, 4, 9); px(x + 3, 6, c, 3, 3); px(x, 1, k, 4, 1); px(x, 3, k, 4, 1); } }],
-    [20, 14, 0.8, -6.12, (px) => { px(0, 0, P.white, 20, 14); px(0, 12, P.lilac, 20, 2); px(2, 9, P.coralLight, 16, 1); }],
-  ];
-  return items.map(([w, h, x, z, draw]) => {
-    const g = new THREE.PlaneGeometry(w / 16, h / 16); g.translate(0, -h / 32, 0);
-    const mesh = new THREE.Mesh(g, toon({ map: pixelTexture(w, h, draw), alphaTest: 0.5, side: THREE.DoubleSide }));
-    mesh.position.set(x, 1.97 - 0.2 * sin((x + 2.6) / 5 * PI), z); mesh.castShadow = mesh.receiveShadow = true;
-    return mesh;
-  });
-}
-
 // ------------------------------------------------------------------ assembly
 
 export function createExterior() {
@@ -1147,7 +1131,7 @@ export function createExterior() {
 
   const goat = buildGoat(); group.add(goat.group);
   colliders.push(box3(-5.25, 0, 5.85, -4.05, 1, 6.55));
-  const cloth = clothes(); group.add(...cloth);
+  const washing = createWashing({ ropeMaterial: M.softSolid.mat }); group.add(washing.group);
 
   // Stove smoke and the goat's snores share one tiny billboard each.
   const puffMat = toon({ map: pixelTexture(8, 8, (px) => { px(2, 0, P.white, 4, 8); px(0, 2, P.white, 8, 4); px(1, 1, P.white, 6, 6); px(1, 6, P.lilac, 5, 1); px(2, 7, P.lilac, 4, 1); }), ...SOFT });
@@ -1170,7 +1154,6 @@ export function createExterior() {
     vane.rotation.y = 0.5 + sin(t * 0.37) * 0.5 + sin(t * 0.91) * 0.15;
     domeGroup.rotation.y = 0.75 + sin(t * 0.06) * 0.55;
     const breath = sin(t * 1.5); goat.body.scale.y = 1 + breath * 0.022; goat.head.position.y = 0.41 + breath * 0.012; goat.head.rotation.z = -0.12 + breath * 0.02;
-    cloth.forEach((c, i) => { c.rotation.x = sin(t * 1.3 + i * 0.8) * 0.13 + 0.08; });
     for (const p of puffs) { p.k = (p.k + dt * 0.14) % 1; const s = 0.2 + p.k * 0.42; p.m.position.set(3.5 + p.k * p.k * 1.0, 8.95 + p.k * 1.9, -1.0 + sin(p.k * 5) * 0.15); p.m.scale.setScalar(p.k > 0.88 ? 0.001 : s); p.m.rotation.y = yaw; }
     for (const z of zeds) { z.k = (z.k + dt * 0.22) % 1; z.m.position.set(-4.1 + z.k * 0.35, 0.95 + z.k * 0.75, 6.35); z.m.scale.setScalar(z.k > 0.85 ? 0.001 : 0.2 + z.k * 0.16); z.m.rotation.y = yaw; }
   }
@@ -1196,7 +1179,7 @@ export function createExterior() {
 
   setDoor(0); update(0, 0);
   return {
-    group, colliders, walkables, update, setDoor, setCutaway, covers, pond,
+    group, colliders, walkables, update, setDoor, setCutaway, covers, pond, washing,
     // For things.js and the minigames.
     sides: G, parts, balloons, goat, zeds, winch, beds: B.beds, rustle: RUSTLE, rimAt, glow: M.glow.mat,
   };

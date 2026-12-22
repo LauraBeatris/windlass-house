@@ -342,8 +342,19 @@ export function createKid() {
 
   pose(0);
 
+  // Rounded boxes round the parts that cloth can meet, each in its part's own space, in world units.
+  const solid = (node, min, max, round) => ({ node, min: min.map((n) => n * V), max: max.map((n) => n * V), round: round * V });
+  const solids = [
+    solid(torso, [-5, 0, -4.8], [5, 7, 3.5], 1.5),
+    solid(head, [-7.6, 0, -6.6], [7.6, 11.2, 5.8], 2.2),
+    ...arms.map((arm, i) => solid(arm, [i ? 0 : -2, -5.5, -1.5], [i ? 2 : 0, 0.5, 1.5], 1)),
+    solid(pack, [-4, 0, -4], [4, 5, 0], 1),
+    solid(tube, [-1.5, -3, -1.5], [1.5, 9, 1.5], 1.2),
+    solid(lantern, [-1.5, -5, -1.5], [1.5, 1, 1.5], 1.2),
+  ];
+
   return {
-    group,
+    group, solids,
     set onStep(fn) { onStep = fn; },
     // speed is in units per second: above 0.15 walks, 3 and up runs.
     update(dt, { speed = 0, wading = false } = {}) {

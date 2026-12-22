@@ -214,6 +214,12 @@ export function createEngine(ctx) {
       if (!out) tone(near, { f: 150, end: 74, attack: 0.008, decay: 0.13, level: 0.09 * v });
       for (let i = 0; i < (out ? 6 : 4); i++) drip(near, 0.12 + i * between(0.06, 0.12), between(0.014, 0.03) * v);
     },
+    // Washing dragged over a coat: soft overlapping brushes, brighter and closer together the harder it is pushed.
+    swish({ level = 0.5 } = {}) {
+      const v = 0.25 + 0.75 * level;
+      for (let i = 0; i < 2; i++) hiss(near, { f: between(1500, 2300) * (0.8 + 0.5 * level), end: between(900, 1500), q: 0.6, at: i * between(0.04, 0.08), attack: between(0.03, 0.05), decay: between(0.1, 0.18), level: between(0.035, 0.055) * v });
+      if (level > 0.45) hiss(near, { f: 320, end: 190, q: 0.7, attack: 0.02, decay: 0.12, level: 0.05 * level }); // the weight of the blanket
+    },
     doorOpen() {
       latch(0, 0.12); latch(0.06, 0.07);
       creak(near, { f: between(520, 600), pulse: 58, at: 0.05, length: 0.34, level: 0.11 });
