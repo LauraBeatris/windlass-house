@@ -4,6 +4,8 @@ A small explorable 3D pixel-art diorama that runs in the browser: a sea-green co
 island, held up by five patchwork balloons. Walk Juno, a young mapmaker, across the meadow, in through
 the front door and up to the loft.
 
+**[Play it here](https://windlass-house.vercel.app)**
+
 ## Controls
 
 | Input | What it does |
