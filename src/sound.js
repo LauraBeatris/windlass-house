@@ -195,6 +195,8 @@ export function createEngine(ctx) {
       for (let i = 0; i < 2; i++) drip(near, between(0.12, 0.3), 0.018 * v);
     },
   };
+  // A few plucked notes from the band's scale, for the minigames.
+  const chime = (notes, gap, level = 0.08, to = near) => notes.forEach((n, i) => { tone(to, { f: hz(n), at: i * gap, attack: 0.004, decay: 0.5, level, type: 'triangle' }); tone(to, { f: hz(n) * 2, at: i * gap, attack: 0.002, decay: 0.2, level: level * 0.25 }); });
   // One drop: a tiny bubble whose pitch jumps up as it closes.
   const drip = (to, at, level) => { const f = between(620, 1150); tone(to, { f, end: f * between(1.4, 1.8), at, attack: 0.004, decay: 0.045, level }); };
   const latch = (at, level) => {
@@ -258,7 +260,7 @@ export function createEngine(ctx) {
     paper() {
       for (let i = 0; i < 5; i++) hiss(indoor, { f: between(1300, 3000), q: 0.8, at: i * 0.075 + between(0, 0.03), attack: 0.025, decay: between(0.05, 0.12), level: between(0.03, 0.065) });
     },
-    winch() { creak(indoor, { f: 380, pulse: 42, length: 0.7, level: 0.09 }); },
+    winch({ outside = false } = {}) { creak(outside ? outdoor : indoor, { f: 380, pulse: 42, length: 0.7, level: 0.09 }); },
     winchTick() {
       const p = between(0.95, 1.05);
       hiss(indoor, { f: 1650 * p, q: 2.5, attack: 0.001, decay: 0.018, level: 0.1 });
@@ -268,17 +270,54 @@ export function createEngine(ctx) {
       tone(indoor, { f: 98, end: 55, decay: 0.16, level: 0.11 });
       hiss(indoor, { f: 420, q: 0.7, attack: 0.004, decay: 0.09, level: 0.08 });
     },
-    lantern({ on = true } = {}) {
-      const p = on ? 1 : 0.84;
-      hiss(indoor, { f: on ? 420 : 900, end: on ? 800 : 380, q: 0.7, attack: 0.04, decay: 0.24, level: 0.08 });
-      tone(indoor, { f: 1370 * p, at: 0.02, decay: 0.34, level: 0.028 });
-      tone(indoor, { f: 2210 * p, at: 0.02, decay: 0.2, level: 0.012 });
+    lantern({ on = true, outside = false } = {}) {
+      const p = on ? 1 : 0.84, to = outside ? outdoor : indoor;
+      hiss(to, { f: on ? 420 : 900, end: on ? 800 : 380, q: 0.7, attack: 0.04, decay: 0.24, level: 0.08 });
+      tone(to, { f: 1370 * p, at: 0.02, decay: 0.34, level: 0.028 });
+      tone(to, { f: 2210 * p, at: 0.02, decay: 0.2, level: 0.012 });
     },
     gliderAway() { hiss(indoor, { f: 1900, end: 1100, q: 0.9, attack: 0.02, decay: 0.09, level: 0.06 }); },
     gliderHome() { for (let i = 0; i < 3; i++) hiss(indoor, { f: 1600 - i * 250, q: 1, at: i * 0.07, attack: 0.008, decay: 0.045, level: 0.05 - i * 0.012 }); },
 
     turn() { tone(near, { f: 430, end: 330, decay: 0.028, level: 0.03, type: 'triangle' }); tone(near, { f: 560, end: 450, at: 0.045, decay: 0.024, level: 0.02, type: 'triangle' }); },
     click() { tone(near, { f: 610, end: 440, attack: 0.002, decay: 0.028, level: 0.032, type: 'triangle' }); },
+
+    // Garden things that answer a click.
+    boing({ size = 1.7 } = {}) {                                   // a taut skin, patted
+      const f = 190 / size;
+      tone(outdoor, { f: f * 1.5, end: f, attack: 0.004, decay: 0.32, level: 0.2 });
+      tone(outdoor, { f: f * 2.3, end: f * 1.9, at: 0.03, decay: 0.16, level: 0.05, type: 'triangle' });
+      hiss(outdoor, { f: 700, end: 380, q: 0.8, attack: 0.004, decay: 0.09, level: 0.07 });
+    },
+    bleat() {
+      const t = ctx.currentTime, long = between(0.5, 0.65), g = gain(0, outdoor), shiver = gain(0.65, g), o = ctx.createOscillator(), lfo = ctx.createOscillator();
+      o.type = 'sawtooth'; o.frequency.setValueAtTime(330, t); o.frequency.linearRampToValueAtTime(410, t + 0.1); o.frequency.linearRampToValueAtTime(300, t + long);
+      lfo.frequency.value = 17; lfo.connect(gain(0.35, shiver.gain));
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.16, t + 0.05); g.gain.linearRampToValueAtTime(0.11, t + long * 0.7); g.gain.linearRampToValueAtTime(0, t + long);
+      o.connect(filter('bandpass', 950, 1.6, shiver)); o.connect(filter('bandpass', 1900, 3, gain(0.5, shiver)));
+      for (const n of [o, lfo]) { track(n); n.start(t); n.stop(t + long + 0.02); }
+    },
+    rustle({ level = 1 } = {}) { for (let i = 0; i < 4; i++) hiss(outdoor, { f: between(2600, 4600), q: 0.7, at: i * 0.07 + between(0, 0.03), attack: 0.02, decay: between(0.05, 0.1), level: between(0.05, 0.09) * level }); },
+    thud() { tone(outdoor, { f: 140, end: 70, decay: 0.08, level: 0.13 }); hiss(outdoor, { f: 900, q: 0.8, decay: 0.04, level: 0.05 }); },
+    plip() { for (const [at, f] of [[0, 520], [0.13, 760], [0.24, 640]]) tone(outdoor, { f, end: f * 1.9, at, attack: 0.004, decay: 0.09, level: 0.09 }); },
+    flap() { hiss(outdoor, { f: 1700, q: 2, attack: 0.001, decay: 0.03, level: 0.12 }); tone(outdoor, { f: 420, end: 330, decay: 0.07, level: 0.07, type: 'triangle' }); hiss(outdoor, { f: 2400, q: 0.8, at: 0.12, attack: 0.03, decay: 0.09, level: 0.05 }); },
+    spin() { for (let i = 0; i < 9; i++) tone(outdoor, { f: 520 - i * 14, end: 420, at: 0.035 * i + 0.011 * i * i, attack: 0.001, decay: 0.03, level: 0.07 - i * 0.004, type: 'triangle' }); },
+    swivel() { creak(outdoor, { f: 760, pulse: 70, length: 0.5, level: 0.06 }); latch(0.55, 0.05); },
+    puff() { hiss(outdoor, { f: 500, end: 1100, q: 0.5, attack: 0.05, decay: 0.28, level: 0.11 }); },
+
+    // Minigames
+    found() { chime([74, 78, 81], 0.09, 0.06); },
+    win() { chime([69, 74, 78, 81, 86], 0.11); },
+    lose() { chime([74, 71, 67, 62], 0.17, 0.07); },
+    hoop({ run = 0 } = {}) { const n = [62, 66, 69, 71, 74, 78, 81, 83, 86][min(8, run)]; chime([n, n + 7], 0.06); },
+    miss() { tone(near, { f: 260, end: 200, attack: 0.01, decay: 0.16, level: 0.05, type: 'triangle' }); },
+    storm() { hiss(near, { f: 240, end: 110, q: 0.6, attack: 0.02, decay: 0.6, level: 0.3 }); tone(near, { f: 70, end: 42, decay: 0.4, level: 0.16 }); },
+    leak() { hiss(near, { f: 2800, end: 1900, q: 1.6, attack: 0.04, decay: 0.5, level: 0.07 }); },
+    pick() { hiss(near, { f: 1500, q: 0.9, attack: 0.01, decay: 0.05, level: 0.07 }); },
+    sew() { for (let i = 0; i < 4; i++) { tone(near, { f: 620 + i * 90, end: 560 + i * 90, at: i * 0.07, attack: 0.001, decay: 0.03, level: 0.06, type: 'triangle' }); hiss(near, { f: 2300, q: 1.2, at: i * 0.07 + 0.02, attack: 0.01, decay: 0.03, level: 0.05 }); } },
+    slip() { hiss(near, { f: 1200, end: 500, q: 0.9, attack: 0.01, decay: 0.16, level: 0.09 }); tone(near, { f: 300, end: 190, at: 0.04, decay: 0.12, level: 0.05, type: 'triangle' }); },
+    star({ n = 0 } = {}) { chime([[74, 76, 78, 81, 83, 86, 88, 90][n % 8]], 0, 0.06); },
+    figure() { chime([74, 78, 81, 86, 90], 0.13, 0.06); },
 
     creak() {
       const to = panned(outdoor, between(-0.6, 0.6));
@@ -472,11 +511,12 @@ export function createSound() {
   }
 
   // Called every frame with where Juno is and how open the door is.
-  function update(dt, time, { position: p, inside, door }) {
+  // `away` is set while a minigame shows the island from outside.
+  function update(dt, time, { position: p, inside, door, goatAwake = false, away = false }) {
     // Cross the threshold gradually, and let some of each side through an open door.
-    const s = clamp01((3.9 - p.z) / 1.7), sill = Math.abs(p.x) < 1 && p.y < 1.5 && p.z > 2.2 && p.z < 3.9;
+    const s = clamp01((3.9 - p.z) / 1.7), sill = !away && Math.abs(p.x) < 1 && p.y < 1.5 && p.z > 2.2 && p.z < 3.9;
     const k = sill ? s * s * (3 - 2 * s) : inside ? 1 : 0;
-    state.indoors = k + (0.5 - k) * 0.3 * door;
+    state.indoors = away ? 0 : k + (0.5 - k) * 0.3 * door;
     state.stoveNear = 1 / (1 + (hypot(p.x - STOVE.x, p.z - STOVE.z, p.y > 2.6 ? 2.5 : 0) / 3.5) ** 2);
     const beat = floor((time * 1.5 + PI / 2) / (PI * 2));          // the goat breathes in as this ticks over
     const snore = breath !== null && beat !== breath;
@@ -489,7 +529,7 @@ export function createSound() {
     if (due('bird', 7, 19)) engine.recipes.bird();
     if (due('creak', 9, 23)) engine.recipes.creak();
     if (state.stove && due('pop', 0.04, random() < 0.25 ? 0.9 : 0.35)) engine.recipes.pop({ level: 0.35 + 0.65 * state.stoveNear });
-    if (snore && !inside) {
+    if (snore && !inside && !goatAwake && !away) {
       const d = hypot(p.x - GOAT.x, p.z - GOAT.z);
       if (d < GOAT.reach) engine.recipes.snore({ level: clamp01(1.25 * (1 - d / GOAT.reach)) });
     }

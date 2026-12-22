@@ -3,6 +3,8 @@
 // getCameraYaw() is in radians, with the camera at (sin yaw, cos yaw) from its target on the ground plane.
 // getRay(clientX, clientY) -> THREE.Ray is optional: with it, a click or tap on `dom` walks there.
 // Without it, the page does its own raycast and calls walkTo(point).
+// claim(event) is optional too: when it returns true, that press or click belongs to something else on the
+// page and is neither a walk nor the start of the touch stick.
 import * as THREE from 'three';
 import { L } from './shared.js';
 
@@ -179,7 +181,7 @@ function findPath(from, target, colliders, walkables) {
 }
 
 // ---------------------------------------------------------------- controls
-export function createControls({ kid, getColliders, getWalkables, getCameraYaw, dom, getRay = null, getPace = null, start = L.spawn }) {
+export function createControls({ kid, getColliders, getWalkables, getCameraYaw, dom, getRay = null, claim = null, getPace = null, start = L.spawn }) {
   const position = kid.group.position;      // live: y is eased, for drawing
   position.set(start.x, start.y, start.z);
   let ground = start.y;                     // true height of the feet, used by all collision
@@ -288,6 +290,7 @@ export function createControls({ kid, getColliders, getWalkables, getCameraYaw, 
   function onPointerDown(e) {
     if (e.pointerType === 'mouse') return;
     if (stick) { endStick(); return; }                  // second finger: leave it to pinch zoom
+    if (claim?.(e)) return;
     if (e.isPrimary) stick = { id: e.pointerId, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0, live: false };
   }
   function onPointerMove(e) {
@@ -299,7 +302,7 @@ export function createControls({ kid, getColliders, getWalkables, getCameraYaw, 
   const onPointerUp = (e) => { if (e.pointerId === stick?.id) endStick(); };
   const onClick = (e) => {
     if (performance.now() < swallowClick) { e.stopImmediatePropagation(); e.preventDefault(); swallowClick = 0; return; }
-    if (!getRay) return;
+    if (claim?.(e) || !getRay) return;
     const point = pick(getRay(e.clientX, e.clientY));
     if (point) walkTo(point);
   };
@@ -421,6 +424,7 @@ export function createControls({ kid, getColliders, getWalkables, getCameraYaw, 
     get walking() { return !!route; },                  // following a walkTo route
     get destination() { return route ? route.points.at(-1) ?? null : null; },
     stop() { route = null; },
+    halt() { route = null; pace = speed = 0; letGo(); swallowClick = 0; }, // drop every input at once
     // Put the kid somewhere outright, e.g. to reset.
     teleport(x, y, z) { route = null; ground = y; pace = speed = 0; position.set(x, y, z); update(1e-3); },
     destroy() {

@@ -1,6 +1,6 @@
 // Juno, the mapmaker. A chunky voxel figure, 16 voxels per unit, origin at the feet, facing +z.
 import * as THREE from 'three';
-import { PAL, TEXELS, box, pixelTexture, toon } from './shared.js';
+import { PAL, TEXELS, box, pixelTexture, shine, toon } from './shared.js';
 
 const V = 1 / TEXELS;
 const HIP = 6.5, NECK = 4.8;  // pivot heights in voxels: above the ground, above the coat hem
@@ -205,7 +205,7 @@ export function createKid() {
     .box(0, -1, 0, 3, 1, 3, PAL.mustardDark)
     .box(0, -5, 0, 3, 1, 3, PAL.mustardDark)
     .mesh(1.5, 0, 1.5, paint));
-  const flameMat = new THREE.MeshBasicMaterial({ color: PAL.glow });
+  const flameMat = new THREE.MeshBasicMaterial({ color: PAL.glow, ...shine(0.7) });
   const flame = new THREE.Mesh(new THREE.BoxGeometry(3 * V, 3 * V, 3 * V), flameMat);
   flame.position.y = -2.5 * V;
   lantern.add(flame);

@@ -52,6 +52,10 @@ export function toon({ color = '#ffffff', map = null, ...rest } = {}) {
   return new THREE.MeshToonMaterial({ color, map, gradientMap: ramp, ...rest });
 }
 
+// Makes a material shine: spread this into it. Alpha above 1 is read by render.js, which spreads that much
+// extra light into the pixels around. Set `opacity` to 1 to switch it off.
+export const shine = (k = 0.5) => ({ transparent: true, blending: THREE.NoBlending, opacity: 1 + k });
+
 // Box mesh by min corner and size, in world units.
 export function box(x, y, z, w, h, d, material) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);

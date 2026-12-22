@@ -270,7 +270,7 @@ export function createPond() {
   const walkables = [...bedFloors(), ...KERB.map(({ x, z, s, h }) => box3(x - s * 0.7, 0, z - s * 0.7, x + s * 0.7, h, z + s * 0.7))];
 
   return {
-    group, colliders, walkables, update, step, ripple, events,
+    group, surface, colliders, walkables, update, step, ripple, events,
     get depth() { return depth; },                // how far up Juno the water comes, 0 on dry land
     // Share of the usual speed that is left in the water.
     get pace() { return depth ? 0.78 - 0.7 * min(depth, 0.45) : 1; },

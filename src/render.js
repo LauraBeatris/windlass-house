@@ -41,8 +41,10 @@ const quadVert = /* glsl */`
 // Depth is linear in an orthographic view, so its second difference is zero on any flat surface,
 // a small step at a crease (the normal changes) and a big step at a silhouette.
 const edgeFrag = /* glsl */`
-  uniform sampler2D tColor, tDepth;
-  uniform float uRange, uPx, uBehind;
+  uniform sampler2D tColor, tDepth, tGlow, tMark;
+  uniform float uRange, uPx, uCell, uBehind;
+  uniform int uMark; // width of the line round the thing under the pointer, 0 for none
+  uniform ivec2 uOff;
   uniform vec3 uInk;
   out vec4 outColor;
   ivec2 lim;
@@ -111,12 +113,79 @@ const edgeFrag = /* glsl */`
         if (open < 4.5) col = col * vec3(0.52, 0.50, 0.62) + uInk * 0.12;
       }
     }
+    // Glow round lamps and lit windows, in flat steps so that it stays pixel art. The lamp itself keeps its colour.
+    if (src.a < 1.01) {
+      vec3 g = texture(tGlow, (gl_FragCoord.xy + vec2(uOff)) / (uCell * vec2(textureSize(tGlow, 0)))).rgb;
+      float m = max(g.r, max(g.g, g.b));
+      if (m > 0.02) {
+        float k = floor((1.0 - exp(-m * 1.5)) * 9.0 + 0.5) / 9.0;
+        vec3 tint = g / m;
+        // Mostly the surface's own colour lit up, with a little haze on top, so dark shingles stay rich.
+        col = min(col + k * tint * (0.13 + 0.62 * col) * (1.15 - col), vec3(1.0));
+      }
+    }
     if (behind) {
       int w = max(1, int(0.045 / uPx + 0.5));
       bool rim = !(BEHIND(A(p + ivec2(w, 0))) && BEHIND(A(p - ivec2(w, 0))) && BEHIND(A(p + ivec2(0, w))) && BEHIND(A(p - ivec2(0, w))));
       col = mix(col, rim ? vec3(0.984, 0.933, 0.796) : vec3(0.95, 0.50, 0.42), uBehind * (rim ? 0.92 : 0.5));
     }
+    if (uMark > 0 && texelFetch(tMark, p, 0).r < 0.5) {
+      float m = 0.0;
+      for (int i = 1; i <= uMark; i++) {
+        m = max(m, max(texelFetch(tMark, clamp(p - ivec2(i, 0), ivec2(0), lim), 0).r, texelFetch(tMark, clamp(p + ivec2(i, 0), ivec2(0), lim), 0).r));
+        m = max(m, max(texelFetch(tMark, clamp(p - ivec2(0, i), ivec2(0), lim), 0).r, texelFetch(tMark, clamp(p + ivec2(0, i), ivec2(0), lim), 0).r));
+      }
+      if (m > 0.5) col = vec3(1.0, 0.98, 0.90);
+    }
     outColor = vec4(col, 1.0);
+  }`;
+
+// The thing under the pointer, as a flat mask. Cut away where something stands in front of it.
+const markVert = /* glsl */`
+  out vec2 vUv;
+  void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+const markFrag = /* glsl */`
+  uniform sampler2D map, tDepth;
+  uniform float uRange;
+  uniform bool uMap;
+  in vec2 vUv;
+  out vec4 outColor;
+  void main() {
+    if (uMap && texture(map, vUv).a < 0.5) discard;
+    if ((gl_FragCoord.z - texelFetch(tDepth, ivec2(gl_FragCoord.xy), 0).r) * uRange > 0.04) discard;
+    outColor = vec4(1.0);
+  }`;
+
+// Gathers the shining pixels (alpha above 1) into cells. uOff ties the cells to the world, not the screen,
+// so the light does not crawl while the picture scrolls.
+const gatherFrag = /* glsl */`
+  uniform sampler2D tColor;
+  uniform int uN;
+  uniform ivec2 uOff;
+  out vec4 outColor;
+  void main() {
+    ivec2 at = ivec2(gl_FragCoord.xy) * uN - uOff, lim = textureSize(tColor, 0) - 1;
+    vec3 sum = vec3(0.0);
+    for (int y = 0; y < uN; y++) for (int x = 0; x < uN; x++) {
+      vec4 s = texelFetch(tColor, clamp(at + ivec2(x, y), ivec2(0), lim), 0);
+      sum += s.rgb * max(0.0, s.a - 1.0);
+    }
+    outColor = vec4(sum / float(uN * uN), 1.0);
+  }`;
+// One direction of a soft spread: a tight core and a wide skirt.
+const spreadFrag = /* glsl */`
+  uniform sampler2D tColor;
+  uniform ivec2 uDir;
+  uniform float uGain;
+  out vec4 outColor;
+  void main() {
+    ivec2 p = ivec2(gl_FragCoord.xy), lim = textureSize(tColor, 0) - 1;
+    vec3 sum = vec3(0.0);
+    for (int i = -12; i <= 12; i++) {
+      float d = float(i), w = 0.10 * exp(-d * d / 8.0) + 0.065 * exp(-d * d / 60.0);
+      sum += texelFetch(tColor, clamp(p + uDir * i, ivec2(0), lim), 0).rgb * w;
+    }
+    outColor = vec4(sum * uGain, 1.0);
   }`;
 
 const blitFrag = /* glsl */`
@@ -163,6 +232,10 @@ export function createRenderer(canvas) {
   const edged = new THREE.WebGLRenderTarget(4, 4, {
     magFilter: THREE.NearestFilter, minFilter: THREE.NearestFilter, depthBuffer: false,
   });
+  // Glow is worked out in cells of a sixteenth of a wall unit or so, whatever the zoom.
+  const glowTarget = () => new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false });
+  const glowA = glowTarget(), glowB = glowTarget();
+  const marks = new THREE.WebGLRenderTarget(4, 4, { format: THREE.RedFormat, magFilter: THREE.NearestFilter, minFilter: THREE.NearestFilter, depthBuffer: false });
   const quadCam = new THREE.Camera();
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
   quad.frustumCulled = false;
@@ -174,10 +247,44 @@ export function createRenderer(canvas) {
   const edgeMat = quadMat(edgeFrag, {
     tColor: { value: lowRes.texture }, tDepth: { value: lowRes.depthTexture },
     uRange: { value: camera.far - camera.near }, uPx: { value: 1 }, uInk: { value: ink }, uBehind: { value: 0 },
+    tGlow: { value: glowA.texture }, uCell: { value: 2 }, uOff: { value: new THREE.Vector2() },
+    tMark: { value: marks.texture }, uMark: { value: 0 },
   });
+  const gatherMat = quadMat(gatherFrag, { tColor: { value: lowRes.texture }, uN: { value: 2 }, uOff: { value: new THREE.Vector2() } });
+  const spreadMat = quadMat(spreadFrag, { tColor: { value: null }, uDir: { value: new THREE.Vector2() }, uGain: { value: 2.1 } });
   const blitMat = quadMat(blitFrag, {
     tColor: { value: edged.texture }, uScale: { value: 1 }, uSS: { value: 1 }, uShift: { value: new THREE.Vector2() },
   });
+
+  // --- The line round the thing under the pointer. Give it meshes; it draws copies that share their geometry.
+  const markScene = new THREE.Scene(), markMats = new Map();
+  markScene.matrixWorldAutoUpdate = false;
+  function markMat(map, side) {
+    const key = `${map?.uuid}${side}`;
+    if (!markMats.has(key)) markMats.set(key, new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3, vertexShader: markVert, fragmentShader: markFrag, side, depthTest: false, depthWrite: false, toneMapped: false,
+      uniforms: { map: { value: map }, uMap: { value: !!map }, tDepth: { value: lowRes.depthTexture }, uRange: { value: camera.far - camera.near } },
+    }));
+    return markMats.get(key);
+  }
+  function highlight(meshes) {
+    markScene.clear();
+    for (const from of meshes ?? []) {
+      const m = Array.isArray(from.material) ? from.material[0] : from.material, cut = m.alphaTest > 0 || m.isShaderMaterial;
+      const copy = new THREE.Mesh(from.geometry, markMat(cut ? m.map ?? m.uniforms?.map?.value ?? null : null, m.side));
+      copy.matrixAutoUpdate = copy.matrixWorldAutoUpdate = copy.frustumCulled = false;
+      copy.userData.from = from;
+      markScene.add(copy);
+    }
+    if (markScene.children.length) marks.setSize(view.width, view.height);
+  }
+  function drawMarks() {
+    edgeMat.uniforms.uMark.value = markScene.children.length ? view.ss : 0;
+    if (!markScene.children.length) return;
+    for (const c of markScene.children) c.matrixWorld.copy(c.userData.from.matrixWorld);
+    renderer.setRenderTarget(marks);
+    renderer.render(markScene, camera);
+  }
 
   // --- View state
   // ppu is the framing (compare it with ZOOMS). density is target pixels per world unit, base the framing's
@@ -202,6 +309,15 @@ export function createRenderer(canvas) {
     settle(true);
   }
 
+  // Cells are 2 pixels wide where a texel is one pixel, and grow with it further in.
+  let cells = 2;
+  function glowCells(force) {
+    const n = Math.max(2, Math.round(view.density / UNIT * 2));
+    if (n === cells && !force) return;
+    cells = n;
+    for (const t of [glowA, glowB]) t.setSize(Math.ceil(view.width / n) + 1, Math.ceil(view.height / n) + 1);
+  }
+
   // Sizes the targets for a grain; only touches the GPU when something changed.
   function setGrain({ scale, ss }, force = false) {
     if (!force && scale === view.scale && ss === view.ss) return;
@@ -211,6 +327,8 @@ export function createRenderer(canvas) {
     view.width = view.cols * ss; view.height = view.rows * ss;
     lowRes.setSize(view.width, view.height);
     edged.setSize(view.width, view.height);
+    if (markScene.children.length) marks.setSize(view.width, view.height);
+    glowCells(true);
   }
   const grainAt = (i) => grain(ZOOMS[i] / UNIT * view.base, view.base);
   function settle(force) {
@@ -219,13 +337,27 @@ export function createRenderer(canvas) {
     view.far = g.scale / g.ss;
   }
 
+  const calm = window.matchMedia('(prefers-reduced-motion: reduce)'); // no long camera moves: cut instead
+  const REST = () => Math.PI / 4 + quarter * Math.PI / 2;
+  let held = null; // yaw set from outside, for a drag or a minigame
   function rotate(dir) {
-    quarter += dir;
-    turn = { from: view.yaw, to: Math.PI / 4 + quarter * Math.PI / 2, t: 0 };
+    quarter += dir; held = null;
+    turn = { from: view.yaw, to: REST(), t: calm.matches ? 1 : 0 };
+  }
+  // Hold the view at any angle; hold(null) lets it swing on to one of the four, the nearest after `lean`.
+  function hold(yaw, lean = 0) {
+    if (yaw === null && held !== null) { held = null; quarter = Math.round((view.yaw + lean - Math.PI / 4) / (Math.PI / 2)); rotate(0); return; }
+    held = yaw; if (yaw !== null) turn = null;
+  }
+  const snapshot = () => ({ quarter, zoomIndex, target: target.clone(), goal: goal.clone() });
+  function restore(s) {
+    quarter = s.quarter; held = turn = null; view.yaw = REST();
+    setZoom(s.zoomIndex, true); target.copy(s.target); goal.copy(s.goal);
   }
 
-  function setZoom(i) {
+  function setZoom(i, now = false) {
     i = THREE.MathUtils.clamp(i, 0, ZOOMS.length - 1);
+    if (now) { zoomIndex = i; zoomAnim = null; view.ppu = ZOOMS[i]; settle(); return; }
     if (i === zoomIndex) return;
     zoomIndex = i;
     // Travel at the finer of the two grains, then settle on the new one.
@@ -241,6 +373,7 @@ export function createRenderer(canvas) {
       view.yaw = turn.from + (turn.to - turn.from) * easeInOut(turn.t);
       if (turn.t === 1) turn = null;
     }
+    if (held !== null) view.yaw = held;
     if (zoomAnim) {
       zoomAnim.t = Math.min(1, zoomAnim.t + dt / 0.4);
       view.ppu = zoomAnim.from * Math.pow(zoomAnim.to / zoomAnim.from, easeInOut(zoomAnim.t));
@@ -259,6 +392,9 @@ export function createRenderer(canvas) {
     // Snap to whole texels on screen, then give the remainder back at device-pixel precision.
     const sx = target.dot(right) * ppu, sy = target.dot(up) * ppu;
     const ix = Math.round(sx), iy = Math.round(sy);
+    glowCells();
+    const n = cells;
+    gatherMat.uniforms.uOff.value.set(((ix - (view.width >> 1)) % n + n) % n, ((iy - (view.height >> 1)) % n + n) % n);
     blitMat.uniforms.uShift.value.set(
       Math.round((sx - ix) * cell), Math.round((sy - iy) * cell));
     offset.copy(right).multiplyScalar(ix / ppu).addScaledVector(up, iy / ppu)
@@ -311,6 +447,13 @@ export function createRenderer(canvas) {
     renderer.info.reset();
     renderer.setRenderTarget(lowRes);
     renderer.render(scene, camera);
+    drawMarks();
+    gatherMat.uniforms.uN.value = edgeMat.uniforms.uCell.value = cells;
+    edgeMat.uniforms.uOff.value.copy(gatherMat.uniforms.uOff.value);
+    pass(gatherMat, glowA);
+    const spread = spreadMat.uniforms;
+    spread.tColor.value = glowA.texture; spread.uDir.value.set(1, 0); pass(spreadMat, glowB);
+    spread.tColor.value = glowB.texture; spread.uDir.value.set(0, 1); pass(spreadMat, glowA);
     edgeMat.uniforms.uPx.value = 1 / view.density;
     pass(edgeMat, edged);
     blitMat.uniforms.uScale.value = view.scale;
@@ -323,7 +466,7 @@ export function createRenderer(canvas) {
   function compile() {
     renderer.setRenderTarget(lowRes);
     const jobs = [renderer.compileAsync(scene, camera)];
-    for (const [material, to] of [[edgeMat, edged], [blitMat, null]]) {
+    for (const [material, to] of [[gatherMat, glowA], [spreadMat, glowA], [edgeMat, edged], [blitMat, null]]) {
       quad.material = material;
       renderer.setRenderTarget(to);
       jobs.push(renderer.compileAsync(quad, quadCam));
@@ -360,7 +503,8 @@ export function createRenderer(canvas) {
   update(0);
   return {
     renderer, scene, camera, view, sun, hemi,
-    resize, update, render, compile, rotate, setZoom, getRay, toClient, target, showThrough,
+    resize, update, render, compile, rotate, setZoom, getRay, toClient, target, hold, snapshot, restore, highlight, showThrough,
+    get calm() { return calm.matches; },
     // Smoothly follow a point; pass true to jump there.
     follow(p, jump = false) { goal.copy(p); if (jump) target.copy(p); },
     get zoomIndex() { return zoomIndex; },

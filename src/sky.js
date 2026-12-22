@@ -129,7 +129,7 @@ export function createSky(view) {
     mesh.frustumCulled = false;
     mesh.castShadow = mesh.receiveShadow = false;
     camSpace.add(mesh);
-    sprites.push({ mesh, w, h, ...opts });
+    sprites.push({ mesh, w, h, poke: 0, ...opts });
   };
   // Far clouds are drawn 1.5 times finer than their shape table, the cloud sea at the texel size of the island.
   const cloud = (shape, tones, opts, k = opts.far ? FAR_K : SEA_K) => add(cloudMat(shape, tones, k), Math.round(SHAPES[shape][0] * k), Math.round(SHAPES[shape][1] * k), opts);
@@ -155,6 +155,33 @@ export function createSky(view) {
   ];
   for (const [shape, tones, x, y, z, v] of sea) cloud(shape, tones, { x, y, z, v });
 
+  // Bits that fly off a cloud when it is poked.
+  const bits = Array.from({ length: 5 }, () => {
+    const mesh = new THREE.Mesh(plane, cloudMat('puff', DAY, 1)); mesh.visible = mesh.castShadow = false; mesh.frustumCulled = false;
+    camSpace.add(mesh); return { mesh, t: 1, x: 0, y: 0, vx: 0, vy: 0, z: 5 };
+  });
+  // The cloud under a ray from the camera, nearest first. Clouds beyond the island only count if `behind`.
+  const spot = new THREE.Vector3(), masks = new Map();
+  function opaque(texture, u, v) {
+    const c = texture.image;
+    if (!masks.has(c)) masks.set(c, c.getContext('2d').getImageData(0, 0, c.width, c.height).data);
+    return masks.get(c)[(Math.min(c.height - 1, Math.floor((1 - v) * c.height)) * c.width + Math.min(c.width - 1, Math.floor(u * c.width))) * 4 + 3] > 127;
+  }
+  function pick(ray, behind = true) {
+    camSpace.updateMatrixWorld(); camSpace.worldToLocal(spot.copy(ray.origin));
+    let best = null;
+    for (const s of sprites) {
+      if (s.bob !== undefined || (best && best.z <= s.z) || (!behind && s.z > 50)) continue;
+      const { position: p, scale: k } = s.mesh, u = (spot.x - p.x) / k.x + 0.5, v = (spot.y - p.y) / k.y + 0.5;
+      if (u >= 0 && u < 1 && v >= 0 && v < 1 && opaque(s.mesh.material.uniforms.map.value, u, v)) best = s;
+    }
+    return best;
+  }
+  function poke(s, ray) {
+    s.poke = 1; camSpace.worldToLocal(spot.copy(ray.origin));
+    bits.forEach((b, i) => { const a = 0.35 + i * 0.6; Object.assign(b, { t: 0, x: spot.x, y: spot.y, vx: Math.cos(a) * 2.4, vy: Math.sin(a) * 1.5 + 0.4, z: s.z - 1 }); });
+  }
+
   const SPAN = 58;
   const wrap = (v, n) => ((v % n) + n) % n;
 
@@ -168,7 +195,7 @@ export function createSky(view) {
     const tr = target.x * Math.cos(yaw) - target.z * Math.sin(yaw);
     const e = camera.matrixWorld.elements;
     const tu = target.x * e[4] + target.y * e[5] + target.z * e[6];
-    const bob = Math.sin(t * 0.55) * 0.22;
+    const bob = Math.sin(t * 0.55) * 0.22, rise = api.rise;
     for (const s of sprites) {
       let x, y, k;
       if (s.far) {
@@ -180,13 +207,24 @@ export function createSky(view) {
       } else {
         k = TEXEL;
         x = wrap(s.x + t * s.v + yaw * (s.z < 50 ? 17 : 10) + SPAN / 2, SPAN) - SPAN / 2 - tr;
-        y = s.y - tu - bob * (s.z < 50 ? 1.5 : 1);
+        y = s.y - tu - bob * (s.z < 50 ? 1.5 : 1) + rise;
       }
-      s.mesh.scale.set(s.w * k, s.h * k, 1);
-      const q = 0.25 / ppu; // keeps samples off texel borders
-      s.mesh.position.set(snap(x) + q, snap(y) + q, -s.z);
+      // A poked cloud squashes flat, then springs back.
+      s.poke = Math.max(0, s.poke - dt / 0.9);
+      const q = s.poke ? Math.sin((1 - s.poke) * 12) * s.poke * 0.22 : 0;
+      s.mesh.scale.set(s.w * k * (1 + q), s.h * k * (1 - q), 1);
+      const e0 = 0.25 / ppu; // keeps samples off texel borders
+      s.mesh.position.set(snap(x) + e0, snap(y) + e0, -s.z);
+    }
+    for (const b of bits) {
+      b.t = Math.min(1, b.t + dt / 0.8); b.mesh.visible = b.t < 1;
+      if (b.t === 1) continue;
+      const k = TEXEL * (1 - b.t * 0.75), out = 1 - (1 - b.t) ** 2;
+      b.mesh.scale.set(36 * k, 24 * k, 1); b.mesh.position.set(snap(b.x + b.vx * out), snap(b.y + b.vy * out), -b.z);
     }
   }
 
-  return { group, update };
+  // rise: how far the cloud sea has come up, in world units.
+  const api = { group, update, pick, poke, rise: 0 };
+  return api;
 }
