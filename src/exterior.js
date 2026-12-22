@@ -2,6 +2,7 @@
 // Static geometry is merged by material into a handful of meshes per cutaway group.
 import * as THREE from 'three';
 import { L, PAL as P, TEXELS, pixelTexture, toon, box3 } from './shared.js';
+import { POND, KERB, REEDS, pondDist, dryStrips, createPond } from './pond.js';
 
 const { sin, cos, PI, abs, min, max, floor, hypot, round } = Math;
 const TAU = PI * 2;
@@ -202,11 +203,6 @@ function makeMaterials() {
     px(0, 10, COPPER_LOW, 96, 1); px(0, 21, VERD_LOW, 96, 1);
   });
 
-  M.water = tex(32, 32, (px) => {
-    px(0, 0, P.verdigris, 32, 32);
-    for (const [x, y, w] of [[2, 3, 6], [15, 6, 9], [5, 13, 7], [21, 17, 7], [9, 22, 6], [24, 28, 6], [1, 27, 5]]) { px(x, y, P.seaLight, w, 1); px(x + 2, y + 1, P.mint, max(1, w - 4), 1); }
-    for (const [x, y, w] of [[10, 9, 5], [26, 11, 4], [15, 26, 6], [3, 18, 4]]) px(x, y, P.sea, w, 1);
-  }, SOFT);
   return M;
 }
 
@@ -411,7 +407,7 @@ class Builder {
       g.setAttribute('uv', new THREE.Float32BufferAttribute(k.u, 2));
       g.setAttribute('color', new THREE.Float32BufferAttribute(k.c, 3));
       const mesh = new THREE.Mesh(g, rec.mat);
-      mesh.castShadow = !rec.noShadow && rec !== M.glow && rec !== M.softSolid && rec !== M.water;
+      mesh.castShadow = !rec.noShadow && rec !== M.glow && rec !== M.softSolid;
       mesh.receiveShadow = true;
       group.add(mesh);
     }
@@ -432,7 +428,6 @@ function rimAt(angle) {
 }
 const rimPoint = (angle, inset = 0) => { const r = rimAt(angle) - inset; return [cos(angle) * r, sin(angle) * r]; };
 
-const POND = { x: -5.95, z: 3.75, r: 1.3 };
 const PATCH = { x0: 4.4, x1: 6.35, z0: 2.0, z1: 4.2 };
 const PATH = [[0, 4.9], [0.15, 5.8], [0.8, 6.6], [0.9, 7.4], [0.7, 8.2]];
 const SIDE_STONES = [[2.0, 5.3], [3.2, 5.0], [3.7, 3.9], [3.6, -4.1], [2.3, -4.6], [0.9, -4.5], [-0.6, -4.7], [-2.0, -4.6], [-3.4, -4.3], [-4.9, -3.6], [-5.0, -2.2], [-4.9, -0.8], [-5.0, 0.7], [-4.55, 2.2], [-4.2, 3.7], [-2.6, 4.7], [-1.5, 5.4]];
@@ -471,7 +466,8 @@ function meadow() {
 
       const pd = pathDist(x, z) + 0.07 * sin(x * 7 + z * 3) + 0.05 * sin(z * 11);
       if (pd < 0.6) col = pd > 0.52 ? P.leafDark : pd > 0.44 ? P.woodLight : (hash(i >> 2, j >> 2) > 0.93 && (i & 3) < 3 && (j & 3) < 2 ? P.woodLight : P.sand);
-      const pond = hypot((x - POND.x), (z - POND.z) * 1.12) - POND.r;
+      const pond = pondDist(x, z);
+      if (pond < 0) continue;                      // a hole, for the bed and the water in pond.js
       if (pond < 0.36) col = pond > 0.28 ? P.leafDark : pond > 0.12 ? P.sand : P.woodLight;
       px(i, j, col);
     }
@@ -493,7 +489,7 @@ function meadow() {
       px(i - w / 2, j - (h >> 1), P.stoneLight, w, h - 1); px(i - w / 2 - 1, j - (h >> 1) + 1, P.stoneLight, w + 2, h - 3);
       px(i - w / 2 + 2, j, STONE_MID, w - 3, 2); px(i + 1, j - 2, P.stone, 3, 1);
     });
-  });
+  }, { alphaTest: 0.5 });
 }
 
 function buildIsland(b) {
@@ -547,14 +543,6 @@ function buildIsland(b) {
   // In groups with bare rock between them, rather than an even fringe.
   for (let i = 0; i < 34; i++) if (i % 7 < 5) hang(['vine+', 'vineB+', 'vineC+', 'vineB+'][(i * 5) % 4], i / 34 * TAU + hash(i, 3) * 0.12, -0.1);
   for (let i = 0; i < 24; i++) if (i % 5 > 1) hang(['root+', 'rootB+', 'rootC+'][i % 3], i / 24 * TAU + hash(i, 5) * 0.2, -1.0, 0.55);
-
-  // Water.
-  const n = 20;
-  for (let i = 0; i < n; i++) {
-    const p = (k) => { const a = k / n * TAU, r = POND.r * (1 + 0.08 * sin(3 * a)); return V(POND.x + cos(a) * r, 0.03, POND.z + sin(a) * r / 1.12); };
-    const A = p(i), B = p(i + 1), u = (v) => [v.x / 2, -v.z / 2];
-    b.quad(V(POND.x, 0.03, POND.z), B, A, A, M.water, [...u(V(POND.x, 0, POND.z)), ...u(B), ...u(A), ...u(A)], V(0, 1, 0));
-  }
 }
 
 // Everything that sits on the grass. The tree, ladder and lantern poles go in the groups that
@@ -564,18 +552,9 @@ function buildProps(B, colliders) {
   const block = (x0, z0, x1, z1, h = 1.2) => colliders.push(box3(x0, 0, z0, x1, h, z1));
   const around = (x, z, r, h) => block(x - r, z - r, x + r, z + r, h);
 
-  // Pond: stones, reeds, lily pads, a plank to sit on.
-  for (let i = 0; i < 15; i++) {
-    const a = i / 15 * TAU, r = POND.r + 0.16; if (i === 2 || i === 3) continue;
-    const s = 0.2 + 0.12 * hash(i, 2);
-    b.at(POND.x + cos(a) * r, 0, POND.z + sin(a) * r / 1.12, () => b.box(-s, 0, -s * 0.8, s * 2, 0.12 + 0.12 * hash(i, 8), s * 1.6, [P.stone, P.stoneLight, STONE_MID][i % 3]), a);
-  }
-  for (const [x, z, s] of [[-6.35, 3.35, 0.26], [-5.75, 4.25, 0.2], [-6.55, 4.05, 0.17], [-5.45, 3.35, 0.15]]) {
-    b.cyl(x, 0.05, z, s, 0.03, P.leafLight, { seg: 8 }); b.box(x - 0.02, 0.066, z, 0.05, 0.004, s, P.leafDark);
-  }
-  b.box(-6.4, 0.07, 3.29, 0.14, 0.1, 0.14, P.coralLight); b.box(-6.36, 0.15, 3.33, 0.06, 0.05, 0.06, P.mustardLight);
-  for (const [x, z] of [[-7.1, 4.2], [-6.9, 4.65], [-7.3, 3.5], [-5.5, 4.95], [-6.6, 2.55]]) b.sprite('reed', x, 0, z, 1.25);
-  for (const [a, c] of [[1.2, 0.5], [0.9, 0.85], [0.5, 1.1]]) colliders.push(box3(POND.x - a, 0, POND.z - c, POND.x + a, 1, POND.z + c));
+  // Round the pond: kerb stones and reeds. The water, bed and lily pads are in pond.js.
+  for (const { i, a, x, z, s, h } of KERB) b.at(x, 0, z, () => b.box(-s, 0, -s * 0.8, s * 2, h, s * 1.6, [P.stone, P.stoneLight, STONE_MID][i % 3]), a);
+  for (const [x, z] of REEDS) b.sprite('reed', x, 0, z, 1.25);
 
   // Vegetable patch.
   const { x0, x1, z0, z1 } = PATCH, w = x1 - x0, d = z1 - z0;
@@ -679,10 +658,10 @@ function buildProps(B, colliders) {
   block(0.1, -4.05, 0.85, -3.2);
   // Crates and a sack of potatoes by the tower.
   b.at(-1.05, 0, 0.25, () => {
-    b.box(6.0, 0, -4.2, 0.75, 0.7, 0.7, M.planks); b.box(6.75, 0, -3.95, 0.55, 0.5, 0.55, M.planks); b.at(6.35, 0.7, -3.85, () => { b.box(-0.25, 0, -0.25, 0.5, 0.45, 0.5, P.woodLight); b.box(-0.27, 0.3, -0.27, 0.54, 0.06, 0.54, P.wood); b.ball(-0.1, 0.48, 0, 0.11, P.coral); b.ball(0.1, 0.48, 0.08, 0.11, P.coralLight); b.ball(0.05, 0.48, -0.12, 0.11, P.mustardLight); }, 0.3);
+    b.box(6.0, 0, -4.2, 0.75, 0.7, 0.7, M.planks); b.box(6.6, 0, -3.95, 0.55, 0.5, 0.55, M.planks); b.at(6.35, 0.7, -3.85, () => { b.box(-0.25, 0, -0.25, 0.5, 0.45, 0.5, P.woodLight); b.box(-0.27, 0.3, -0.27, 0.54, 0.06, 0.54, P.wood); b.ball(-0.1, 0.48, 0, 0.11, P.coral); b.ball(0.1, 0.48, 0.08, 0.11, P.coralLight); b.ball(0.05, 0.48, -0.12, 0.11, P.mustardLight); }, 0.3);
     b.ball(5.6, 0.25, -4.0, 0.3, P.sand, 0.95); b.box(5.52, 0.48, -4.08, 0.16, 0.12, 0.16, P.woodLight);
   });
-  block(4.25, -3.97, 6.27, -3.1);
+  block(4.25, -3.97, 5.72, -3.1); block(5.72, -3.72, 6.12, -3.1);   // two blocks, to leave room to walk past the rim
   // Bench on the left wall.
   b.box(-4.75, 0.38, -2.7, 0.42, 0.07, 1.4, M.planks); b.box(-4.33, 0.55, -2.7, 0.07, 0.35, 1.4, M.planks); for (const z of [-2.6, -1.5]) b.box(-4.7, 0, z, 0.36, 0.38, 0.1, P.wood);
   b.box(-4.68, 0.45, -2.5, 0.3, 0.12, 0.36, P.coral); b.box(-4.68, 0.45, -1.75, 0.2, 0.24, 0.2, P.stoneLight);
@@ -1077,9 +1056,12 @@ export function createExterior() {
       for (let x = 0; x < 9.5; x += 0.05) { if (hypot(x, zz) < rimAt(Math.atan2(zz, x)) - 0.34) c = x; if (hypot(x, zz) < rimAt(Math.atan2(zz, -x)) - 0.34) a = -x; }
       x0 = max(x0, a); x1 = min(x1, c);
     }
-    if (x1 - x0 > 0.6) walkables.push(box3(x0, -0.5, z, x1, 0, z + 0.26));
+    if (x1 - x0 > 0.6) walkables.push(...dryStrips(x0, x1, z, z + 0.26));
   }
   walkables.push(box3(-1.6, 0, 2.95, 1.6, L.floorY, 4.96), box3(-0.9, 0, 4.96, 0.9, 0.13, 5.38));
+
+  const pond = createPond(); group.add(pond.group);
+  colliders.push(...pond.colliders); walkables.push(...pond.walkables);
 
   // Door, hinged on its left edge and opening inwards.
   const D = L.door, db = new Builder(), dw = D.maxX - D.minX, dh = D.height;
@@ -1146,7 +1128,6 @@ export function createExterior() {
     domeGroup.rotation.y = 0.75 + sin(t * 0.06) * 0.55;
     const breath = sin(t * 1.5); goat.body.scale.y = 1 + breath * 0.022; goat.head.position.y = 0.41 + breath * 0.012; goat.head.rotation.z = -0.12 + breath * 0.02;
     cloth.forEach((c, i) => { c.rotation.x = sin(t * 1.3 + i * 0.8) * 0.13 + 0.08; });
-    M.water.mat.map.offset.set(floor(t * 1.5) / 32, floor(t * 0.75) / 32);
     for (const p of puffs) { p.k = (p.k + dt * 0.14) % 1; const s = 0.2 + p.k * 0.42; p.m.position.set(3.5 + p.k * p.k * 1.0, 8.95 + p.k * 1.9, -1.0 + sin(p.k * 5) * 0.15); p.m.scale.setScalar(p.k > 0.88 ? 0.001 : s); p.m.rotation.y = yaw; }
     for (const z of zeds) { z.k = (z.k + dt * 0.22) % 1; z.m.position.set(-4.1 + z.k * 0.35, 0.95 + z.k * 0.75, 6.35); z.m.scale.setScalar(z.k > 0.85 ? 0.001 : 0.2 + z.k * 0.16); z.m.rotation.y = yaw; }
   }
@@ -1159,6 +1140,17 @@ export function createExterior() {
     G.roof.visible = !inside; G.tower.visible = !inside; G.stub.visible = !!inside; door.visible = G.front.visible;
   }
 
+  // Whether the house, the tower or the tree stands between a point outside and the camera.
+  function covers(x, y, z, cameraYaw) {
+    const dx = sin(cameraYaw) * 0.4330, dz = cos(cameraYaw) * 0.4330;   // half a unit along the view, which tilts 30 degrees
+    for (; y < 9; x += dx, y += 0.25, z += dz) {
+      if (abs(x) < 4.2 && abs(z) < 3.6 && y < roofY(z) && (abs(z) < 3.2 || y > 4.7)) return true;
+      if (hypot(x - L.tower.x, z - L.tower.z) < 1.5 && y < 8) return true;
+      if (hypot(x + 6.8, (y - 2.9) * 1.1, z - 0.1) < 1.4) return true;
+    }
+    return false;
+  }
+
   setDoor(0); update(0, 0);
-  return { group, colliders, walkables, update, setDoor, setCutaway };
+  return { group, colliders, walkables, update, setDoor, setCutaway, covers, pond };
 }

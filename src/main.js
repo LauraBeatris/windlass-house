@@ -102,12 +102,15 @@ async function start() {
     load('interior.js', (m) => m.createInterior({ sound }), placeholderInterior),
     load('kid.js', (m) => m.createKid(), placeholderKid),
   ]);
-  kid.onStep = (foot) => sound.step(foot, controls.position);
+  const pond = exterior.pond;
+  kid.onStep = (foot) => { sound.step(foot, controls.position); pond.step(foot, controls.position, kid.group.rotation.y); };
+  pond.events.splash = (how) => sound.play('splash', how);
   shade(interior.group); shade(kid.group);
   scene.add(interior.group, kid.group);
+  const showThrough = px.showThrough(kid.group);
 
   const joined = (key) => { const out = []; return () => { out.length = 0; for (const c of exterior[key]) out.push(c); for (const c of interior[key]) out.push(c); return out; }; };
-  const args = { kid, dom: canvas, getColliders: joined('colliders'), getWalkables: joined('walkables'), getCameraYaw: () => px.yaw, getRay: px.getRay };
+  const args = { kid, dom: canvas, getColliders: joined('colliders'), getWalkables: joined('walkables'), getCameraYaw: () => px.yaw, getRay: px.getRay, getPace: () => pond.pace };
   const controls = await load('controls.js', (m) => m.createControls(args), () => placeholderControls(args));
 
   // --- Camera
@@ -187,7 +190,8 @@ async function start() {
   function step(dt) {
     time += dt;
     controls.update(dt);
-    kid.update(dt, { speed: controls.speed });
+    pond.update(dt, time, { position: controls.position, speed: controls.speed });
+    kid.update(dt, { speed: controls.speed, wading: pond.depth > 0 });
     const p = controls.position, inside = force.inside ?? controls.inside, level = force.level ?? (inside ? controls.level : 0);
 
     const near = Math.hypot(p.x - (L.door.minX + L.door.maxX) / 2, p.z - L.door.z) < 1.9 && p.y < 1.5;
@@ -206,6 +210,7 @@ async function start() {
     aim(inside, level, false);
     px.update(dt);
     exterior.setCutaway(inside, px.yaw, level);
+    showThrough(!inside && exterior.covers(p.x, p.y + 0.7, p.z, px.yaw), dt);
     exterior.update(dt, time);
     interior.update(dt, time);
     sky.update(dt, time, camera, px.target);

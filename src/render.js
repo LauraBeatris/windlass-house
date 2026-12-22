@@ -42,10 +42,11 @@ const quadVert = /* glsl */`
 // a small step at a crease (the normal changes) and a big step at a silhouette.
 const edgeFrag = /* glsl */`
   uniform sampler2D tColor, tDepth;
-  uniform float uRange, uPx;
+  uniform float uRange, uPx, uBehind;
   uniform vec3 uInk;
   out vec4 outColor;
   ivec2 lim;
+  bool BEHIND(float a) { return a > 0.58 && a < 0.66; }
   float D(ivec2 p) { return texelFetch(tDepth, clamp(p, ivec2(0), lim), 0).r * uRange; }
   vec3 toSRGB(vec3 c) {
     c = clamp(c, 0.0, 1.0);
@@ -68,10 +69,12 @@ const edgeFrag = /* glsl */`
     lim = textureSize(tDepth, 0) - 1;
     vec4 src = texelFetch(tColor, p, 0);
     vec3 col = toSRGB(src.rgb);
+    // Alpha 0.62 marks where Juno is behind something: see showThrough().
+    bool behind = BEHIND(src.a);
     if (src.a > 0.25) {
       ivec2 X = ivec2(1, 0), Y = ivec2(0, 1);
       bool sky = min(min(A(p - X), A(p + X)), min(A(p + Y), A(p - Y))) < 0.25;
-      if (src.a > 0.75) {
+      if (src.a > 0.75 || behind) {
         float c = D(p);
         float l = D(p - X), r = D(p + X), u = D(p + Y), d = D(p - Y);
         float h = l + r - 2.0 * c, v = u + d - 2.0 * c;
@@ -107,6 +110,11 @@ const edgeFrag = /* glsl */`
         for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) open += step(A(p + ivec2(i, j)), 0.25);
         if (open < 4.5) col = col * vec3(0.52, 0.50, 0.62) + uInk * 0.12;
       }
+    }
+    if (behind) {
+      int w = max(1, int(0.045 / uPx + 0.5));
+      bool rim = !(BEHIND(A(p + ivec2(w, 0))) && BEHIND(A(p - ivec2(w, 0))) && BEHIND(A(p + ivec2(0, w))) && BEHIND(A(p - ivec2(0, w))));
+      col = mix(col, rim ? vec3(0.984, 0.933, 0.796) : vec3(0.95, 0.50, 0.42), uBehind * (rim ? 0.92 : 0.5));
     }
     outColor = vec4(col, 1.0);
   }`;
@@ -165,7 +173,7 @@ export function createRenderer(canvas) {
   const ink = new THREE.Color().setStyle(PAL.ink, THREE.LinearSRGBColorSpace); // kept as raw sRGB values
   const edgeMat = quadMat(edgeFrag, {
     tColor: { value: lowRes.texture }, tDepth: { value: lowRes.depthTexture },
-    uRange: { value: camera.far - camera.near }, uPx: { value: 1 }, uInk: { value: ink },
+    uRange: { value: camera.far - camera.near }, uPx: { value: 1 }, uInk: { value: ink }, uBehind: { value: 0 },
   });
   const blitMat = quadMat(blitFrag, {
     tColor: { value: edged.texture }, uScale: { value: 1 }, uSS: { value: 1 }, uShift: { value: new THREE.Vector2() },
@@ -269,6 +277,30 @@ export function createRenderer(canvas) {
     sun.position.y += 2;
   }
 
+  // Lets a figure show as a soft pixel shape through whatever hides it. Only the alpha of the target is
+  // marked, once per pixel however many parts overlap, and the edge pass does the tinting.
+  // Returns set(on, dt), which fades it in and out in a few steps.
+  function showThrough(root) {
+    const mark = new THREE.MeshBasicMaterial({
+      depthFunc: THREE.GreaterDepth, depthWrite: false, toneMapped: false, blending: THREE.CustomBlending,
+      blendSrc: THREE.ZeroFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ConstantAlphaFactor, blendDstAlpha: THREE.ZeroFactor,
+    });
+    mark.blendAlpha = 0.62;
+    const solid = [], marks = [];
+    root.traverse((o) => { if (o.isMesh && !o.material.transparent) solid.push(o); });
+    for (const o of solid) {
+      // After the world, so its depth is there to test against, but before the figure itself.
+      const m = new THREE.Mesh(o.geometry, mark); m.renderOrder = 1; m.visible = false; o.renderOrder = 2;
+      o.add(m); marks.push(m);
+    }
+    let k = 0;
+    return (on, dt) => {
+      k = THREE.MathUtils.clamp(k + (on ? dt : -dt) / 0.2, 0, 1);
+      edgeMat.uniforms.uBehind.value = Math.ceil(k * 4) / 4;
+      for (const m of marks) m.visible = k > 0;
+    };
+  }
+
   function pass(material, to) {
     quad.material = material;
     renderer.setRenderTarget(to);
@@ -315,7 +347,7 @@ export function createRenderer(canvas) {
   update(0);
   return {
     renderer, scene, camera, view, sun, hemi,
-    resize, update, render, rotate, setZoom, getRay, toClient, target,
+    resize, update, render, rotate, setZoom, getRay, toClient, target, showThrough,
     // Smoothly follow a point; pass true to jump there.
     follow(p, jump = false) { goal.copy(p); if (jump) target.copy(p); },
     get zoomIndex() { return zoomIndex; },
