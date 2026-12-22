@@ -303,13 +303,28 @@ function makeChart() {
     put(33, 20, P.woodDark, 4); put(33, 19, P.woodDark); put(36, 19, P.woodDark);                      // scale bar
   };
   let shown = 0;
+  // The other sheet: the night sky as charted so far, six to a page.
+  const night = (figures) => {
+    shown = Infinity;
+    put(0, 0, P.plumDark, W, H); put(1, 1, '#2f3a63', W - 2, H - 2);
+    for (let i = 0; i < 26; i++) put(2 + (i * 17) % (W - 4), 2 + (i * 11) % (H - 4), i % 3 ? '#4c5a8c' : '#6f7db0');
+    figures.slice(0, 6).forEach(({ points, links }, i) => {
+      const at = ([x, y]) => [3 + (i % 3) * 12 + Math.round(x * 0.09), 2 + Math.floor(i / 3) * 11 + Math.round(y * 0.085)];
+      for (const [a, b] of links) {
+        const [x0, y0] = at(points[a]), [x1, y1] = at(points[b]), n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), 1);
+        for (let k = 0; k <= n; k++) put(Math.round(x0 + (x1 - x0) * k / n), Math.round(y0 + (y1 - y0) * k / n), '#93a0d6');
+      }
+      for (const p of points) put(...at(p), P.mustardLight);
+    });
+    texture.needsUpdate = true;
+  };
   const reveal = (n) => {
     if (n < shown) { blank(); shown = 0; }
     for (; shown < n; shown++) put(...ops[shown]);
     texture.needsUpdate = true;
   };
   blank(); reveal(stops[0]);
-  return { texture, ops, stops, reveal, W, H };
+  return { texture, ops, stops, reveal, night, W, H };
 }
 
 // ---------------------------------------------------------------- reusable props
@@ -742,12 +757,17 @@ export function createInterior({ sound = null } = {}) {
   const pencil = moving('pencil', 1.9, T.y + 0.03, 0.62, (b) => { b.box('mustard', -0.02, 0.06, -0.02, 0.04, 0.22, 0.04); b.box('ink', -0.012, 0, -0.012, 0.024, 0.06, 0.024); b.box('coral', -0.02, 0.28, -0.02, 0.04, 0.04, 0.04); });
   const pencilRest = pencil.position.clone(); pencil.rotation.z = HALF * 0.93;
   let drawn = chart.stops[0]; let goal = drawn;
+  // Constellations found in Star Charting. A new one lays the star sheet on the table.
+  let figures = []; let starry = false;
+  const showStars = () => { starry = true; goal = drawn = chart.stops[2]; chart.night(figures); interactables.find((i) => i.id === 'chart').label = 'Unroll a fresh chart'; };
+  const setStars = (list, fresh) => { figures = list; if (list.length && (fresh || starry)) showStars(); };
   addInteractable('chart', 'Draw the chart', 1.45, F, 1.35, 1.0, 0, () => {
     if (goal > drawn) return;
-    const next = chart.stops.find((s) => s > drawn);
-    if (next) goal = next; else { drawn = goal = chart.stops[0]; chart.reveal(drawn); hear('paper'); }  // unroll a fresh sheet
+    const next = !starry && chart.stops.find((s) => s > drawn);
+    if (next) goal = next; else if (!starry && figures.length) { showStars(); hear('paper'); return; }
+    else { starry = false; drawn = goal = chart.stops[0]; chart.reveal(drawn); hear('paper'); }  // unroll a fresh sheet
     const it = interactables.find((i) => i.id === 'chart');
-    it.label = goal === chart.stops[2] ? 'Unroll a fresh chart' : goal === chart.stops[1] ? 'Plot a route' : 'Draw the chart';
+    it.label = goal === chart.stops[2] && figures.length ? 'Unroll the star chart' : goal === chart.stops[2] ? 'Unroll a fresh chart' : goal === chart.stops[1] ? 'Plot a route' : 'Draw the chart';
   });
   tickers.push((dt, t) => {
     if (goal > drawn) {
@@ -1014,7 +1034,7 @@ export function createInterior({ sound = null } = {}) {
   group.add(g.build('ground floor'));
 
   return {
-    group, colliders, walkables, interactables,
+    group, colliders, walkables, interactables, setStars,
     update(dt, t) { for (const tick of tickers) tick(dt, t); },
     setLevel(next) { level = next ? 1 : 0; loft.visible = level === 1; setLantern(); },
   };

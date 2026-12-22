@@ -1,9 +1,6 @@
 // Joins the modules: loop, door, cutaway, camera follow, interaction label and the small HUD.
 import * as THREE from 'three';
 import { L, PAL, toon, box, box3 } from './shared.js';
-import { createRenderer, ZOOMS } from './render.js';
-import { createSky } from './sky.js';
-import { createExterior } from './exterior.js';
 
 const $ = (s) => document.querySelector(s);
 const canvas = $('#view');
@@ -17,12 +14,14 @@ async function present(name) {
   if (!['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) return true;
   listing ??= fetch(new URL('./', import.meta.url)).then((r) => (r.ok ? r.text() : '')).catch(() => '');
   const html = await listing;
-  return !html.includes('main.js') || html.includes(name);
+  return !html.includes('main.js') || html.includes(name.split('/')[0]);
 }
 const solo = new URLSearchParams(location.search).has('solo'); // ?solo shows the world with placeholders only
 const VERSION = new URL(import.meta.url).search; // the ?v= in index.html, passed on so browsers drop old copies of these too
+// shared.js alone is imported without it, everywhere: two addresses would mean two copies.
+const world = Promise.all(['render.js', 'sky.js', 'exterior.js'].map((name) => import(`./${name}${VERSION}`)));
 // Ask for all of them now, side by side, instead of one after another as start() reaches them.
-if (!solo) for (const name of ['sound.js', 'interior.js', 'kid.js', 'controls.js']) import(`./${name}${VERSION}`).catch(() => {});
+if (!solo) for (const name of ['sound.js', 'interior.js', 'kid.js', 'controls.js', 'things.js', 'pointer.js', 'games/shell.js']) import(`./${name}${VERSION}`).catch(() => {});
 async function load(name, make, fallback) {
   try {
     if (!solo && await present(name)) return make(await import(`./${name}${VERSION}`));
@@ -92,6 +91,7 @@ function shade(root) {
 }
 
 async function start() {
+  const [{ createRenderer, ZOOMS }, { createSky }, { createExterior }] = await world;
   const px = createRenderer(canvas);
   const { scene, camera, view } = px;
   const sky = createSky(view), exterior = createExterior();
@@ -107,7 +107,8 @@ async function start() {
   scene.add(interior.group, kid.group);
 
   const joined = (key) => { const out = []; return () => { out.length = 0; for (const c of exterior[key]) out.push(c); for (const c of interior[key]) out.push(c); return out; }; };
-  const args = { kid, dom: canvas, getColliders: joined('colliders'), getWalkables: joined('walkables'), getCameraYaw: () => px.yaw, getRay: px.getRay };
+  const args = { kid, dom: canvas, getColliders: joined('colliders'), getWalkables: joined('walkables'), getCameraYaw: () => px.yaw, getRay: px.getRay, claim: (e) => pointer?.claim(e) ?? false };
+  let pointer = null;
   const controls = await load('controls.js', (m) => m.createControls(args), () => placeholderControls(args));
 
   // --- Camera
@@ -145,8 +146,22 @@ async function start() {
   for (const [k, b] of Object.entries(buttons)) b.addEventListener('click', () => { acts[k](); canvas.focus({ preventScroll: true }); });
   syncTools();
 
+  // --- Things to click, and the minigames. The house still works without either.
+  let things = null, shell = null;
+  await load('games/shell.js', (m) => {
+    shell = m.createShell({
+      px, sky, exterior, controls, sound, canvas, tools: $('#tools'), version: VERSION,
+      onStars: (keys, fresh) => interior.setStars?.(keys.map((k) => m.SKY[k]), fresh),
+      onMode: (playing) => { pointer?.enable(!playing); if (!playing) { sky.rise = 0; syncTools(); } },
+    });
+  }, () => {});
+  if (shell && !solo) {
+    await load('things.js', (m) => { things = m.createThings({ exterior, interior, controls, sound }); scene.add(things.group); }, () => {});
+    if (things) await load('pointer.js', (m) => { pointer = m.createPointer({ px, things, sky, controls, kid, sound, canvas, tip: shell.tip, onGame: shell.offer }); }, () => {});
+  }
+
   let current = null;
-  const use = () => { if (current) current.activate(); };
+  const use = () => { if (!current) return; if (current.thing) pointer.use(current.thing); else { current.activate(); const game = things?.list.find((t) => t.item === current)?.game; if (game) shell.offer(game); } };
   label.addEventListener('click', () => { use(); canvas.focus({ preventScroll: true }); });
   addEventListener('keydown', (e) => {
     if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -167,8 +182,8 @@ async function start() {
   const head = new THREE.Vector3();
   function updateLabel() {
     let best = null, bd = Infinity;
-    for (const it of interior.interactables ?? []) {
-      if (it.level !== undefined && it.level !== wasLevel) continue;
+    for (const it of [...(interior.interactables ?? []), ...(pointer ? things.nearby : [])]) {
+      if ((it.level !== undefined && it.level !== wasLevel) || (it.thing && wasInside)) continue;
       const d = it.position.distanceTo(controls.position);
       if (d < it.radius && d < bd) { best = it; bd = d; }
     }
@@ -184,8 +199,18 @@ async function start() {
   // --- Loop. `force` lets the console or a test drive the door and cutaway: windlass.force.inside = true
   const force = { door: null, inside: null, level: null };
   let door = 0, wasInside = null, wasLevel = null, walked = 0, time = 0, last = performance.now();
+  // While a minigame has the screen, Juno and the house wait; the garden and the sky carry on.
+  function play(dt) {
+    shell.update(dt);
+    px.update(dt);
+    exterior.setCutaway(false, px.yaw, 0);
+    exterior.update(dt, time); things?.update(dt, time);
+    sky.update(dt, time, camera, px.target);
+    sound.update(dt, time, { position: controls.position, inside: false, door, away: true });
+  }
   function step(dt) {
     time += dt;
+    if (shell?.active) { play(dt); return; }
     controls.update(dt);
     kid.update(dt, { speed: controls.speed });
     const p = controls.position, inside = force.inside ?? controls.inside, level = force.level ?? (inside ? controls.level : 0);
@@ -206,10 +231,11 @@ async function start() {
     aim(inside, level, false);
     px.update(dt);
     exterior.setCutaway(inside, px.yaw, level);
-    exterior.update(dt, time);
+    exterior.update(dt, time); things?.update(dt, time);
     interior.update(dt, time);
     sky.update(dt, time, camera, px.target);
-    sound.update(dt, time, { position: p, inside, door });
+    sound.update(dt, time, { position: p, inside, door, goatAwake: things?.goatAwake });
+    pointer?.update(); shell?.update(dt);
     updateLabel();
     walked += controls.speed * dt;
     // First steps: come down from the overview, unless the visitor has already picked a zoom.
@@ -221,7 +247,7 @@ async function start() {
     step(dt); px.render();
     requestAnimationFrame(frame);
   }
-  const onResize = () => { px.resize(); if (!touchedZoom && !wasInside) px.setZoom(OVERVIEW); syncTools(); };
+  const onResize = () => { px.resize(); if (shell?.active) { shell.resize(); return; } if (!touchedZoom && !wasInside) px.setZoom(OVERVIEW); syncTools(); };
   new ResizeObserver(onResize).observe(canvas);
 
   aim(controls.inside, 0, true);
@@ -229,7 +255,7 @@ async function start() {
   px.render();
   document.body.classList.add('ready');
   performance.mark('windlass-ready');
-  window.windlass = { px, scene, exterior, interior, kid, controls, sound, force, step, THREE };
+  window.windlass = { px, scene, exterior, interior, kid, controls, sound, force, step, THREE, things, pointer, shell, sky };
   requestAnimationFrame(frame);
 }
 
